@@ -163,11 +163,23 @@
 
   // ---- listings ----
   // One shared gate keeps every request to the site at least DELAY_MS apart, however many run at once.
+  // Pause / resume / stop for a running job: what was read so far is always kept and saved.
+  const ctl = { paused: false, stopped: false };
+  async function checkpoint() { while (ctl.paused && !ctl.stopped) await sleep(300); return ctl.stopped; }
   let nextSlot = 0;
   let extraDelay = 0;
   const rateLimit = { hits: 0, lastAt: null, waitedMs: 0 };
   const noticeRate = (waitMs, url) => { rateLimit.hits++; rateLimit.lastAt = new Date().toISOString(); rateLimit.waitedMs += waitMs; try { banner(`MSClassic: the site asked us to slow down (429, #${rateLimit.hits}). Waiting ${Math.round(waitMs / 1000)} s, then continuing slower.`, { kind: "warn" }); } catch { /* banner not ready */ } try { sendToHub("/api/rate-limits", { host: location.hostname, path: String(url).split("?")[0], wait_ms: waitMs, at: rateLimit.lastAt }); } catch { /* hub off */ } };          // grows after a 429 (too many requests), shrinks again while all is well
+  // While any scan runs (panel or app job) a small bar offers Pause and Stop; it goes away when the reading is idle.
+  let barTimer = null, jobBanner = false;
+  function touchBar() {
+    if (jobBanner) return;
+    try { banner(ctl.paused ? "MSClassic: paused" : "MSClassic: reading the site…", { actions: [{ label: ctl.paused ? "Resume" : "Pause", run: () => { ctl.paused = !ctl.paused; touchBar(); } }, { label: "Stop and keep what was read", run: () => { ctl.stopped = true; ctl.paused = false; hideBanner(); } }] }); } catch { /* banner not ready */ }
+    clearTimeout(barTimer);
+    barTimer = setTimeout(() => { if (!ctl.paused) { try { hideBanner(); } catch { /* ignore */ } ctl.stopped = false; } }, 4000);
+  }
   async function gate() {
+    touchBar();
     const now = Date.now();
     const wait = Math.max(0, nextSlot - now);
     nextSlot = Math.max(now, nextSlot) + DELAY_MS + extraDelay;
@@ -214,6 +226,7 @@
     const rows = [];
     let page = 1, pages = 1;
     do {
+      if (await checkpoint()) { if (page === 1) throw new Error("stopped"); break; }   // stopped before anything was read: record nothing, not an empty scan
       onStatus(`${id}: listings page ${page}${pages > 1 ? " of " + pages : ""}`);
       const json = await getJson(`/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`);
       for (const r of json.rows || []) rows.push(toRow(r));
@@ -230,6 +243,7 @@
     let classes = null;
     let page = 1, pages = 1;
     do {
+      if (await checkpoint()) break;
       const q = new URLSearchParams(params);
       q.set("page", String(page)); q.set("size", "100");
       const json = await getJson(`/api/items?${q}`);
@@ -913,7 +927,12 @@
 
   async function runJob(job) {
     const p = job.params || {};
-    const progress = (t) => { banner(`MSClassic: ${t}`); postJob(job.id, { progress: t }); };
+    ctl.paused = false; ctl.stopped = false; jobBanner = true;
+    const progress = (t) => {
+      const label = ctl.stopped ? "stopping…" : ctl.paused ? "paused" : t;
+      banner(`MSClassic: ${label}`, { actions: ctl.stopped ? [] : [{ label: ctl.paused ? "Resume" : "Pause", run: () => { ctl.paused = !ctl.paused; progress(t); } }, { label: "Stop and keep what was read", run: () => { ctl.stopped = true; ctl.paused = false; progress(t); } }] });
+      postJob(job.id, { progress: ctl.paused ? "paused: " + t : t });
+    };
     await postJob(job.id, { status: "running", progress: "started" });
     try {
       let result;
@@ -940,6 +959,7 @@
         let n = 0;
         const failed = [];
         await pool(ids, 2, async (id) => {
+          if (await checkpoint()) return;
           try {
             const page = await fetchItemPage(id);
             const rows = await captureListings(id, () => {}, windowSec, Number(p.max_pages) || MAX_PAGES);
@@ -965,6 +985,7 @@
         const ids = [...found.keys()];
         let n = 0;
         await pool(ids, 4, async (id) => {
+          if (await checkpoint()) return;
           try { await sendToHub("/api/item-detail", await itemDetail(id)); } catch { /* next run retries */ }
           progress(`details ${++n} of ${ids.length}`);
         });
@@ -982,13 +1003,16 @@
       } else {
         throw new Error(`this extension does not know the job "${job.kind}"`);
       }
-      await postJob(job.id, { status: "done", progress: "done", result });
+      if (ctl.stopped) result = { ...result, stopped: true };
+      jobBanner = false;
+      await postJob(job.id, { status: "done", progress: ctl.stopped ? "stopped (data kept)" : "done", result });
       const back = job.return_url;
       let cancelled = false;
       const go = () => { if (!cancelled && back) location.href = back; };
       banner(`MSClassic: saved ${result.count} items to the hub.${back ? " Going back to your app…" : ""}`, { kind: "ok", actions: back ? [{ label: "Stay here", run: () => { cancelled = true; banner(`MSClassic: saved ${result.count} items to the hub.`, { kind: "ok" }); } }, { label: "Back now", run: go }] : [] });
       if (back) setTimeout(go, 3500);
     } catch (err) {
+      jobBanner = false;
       await postJob(job.id, { status: "failed", progress: "failed", result: { error: err.message } });
       banner(`MSClassic: the job stopped (${err.message})`, { kind: "bad" });
     }
