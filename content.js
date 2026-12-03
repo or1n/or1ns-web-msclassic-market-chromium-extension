@@ -31,10 +31,13 @@
   // ---- item page -> name and facts (works on the live page and on a fetched copy) ----
   // Reads the title, description and the "facts" list (dt/dd pairs), so nothing is guessed.
   function readItemPage(doc, id) {
-    const h1 = clean(doc.querySelector("h1")?.textContent);
-    const ogTitle = clean(doc.querySelector('meta[property="og:title"]')?.content);
-    const titleTag = clean(doc.title);
-    const name = h1 || ogTitle.replace(/\s*price\s*·.*$/i, "") || titleTag.replace(/\s*price\s*·.*$/i, "") || `Item ${id}`;
+    // The site logo is also an h1 on the live page, so the name comes from the title first.
+    const cutTitle = (t) => clean(t).replace(/\s*price\b.*$/i, "").replace(/\s*·.*$/, "").trim();
+    const ogTitle = cutTitle(doc.querySelector('meta[property="og:title"]')?.content);
+    const titleTag = cutTitle(doc.title);
+    const mainH1 = clean(doc.querySelector("main h1")?.textContent).replace(/\s*price\b.*$/i, "").trim();
+    const bad = (t) => !t || /cozy market/i.test(t);
+    const name = [ogTitle, titleTag, mainH1].find((t) => !bad(t)) || `Item ${id}`;
     const facts = {};
     for (const div of doc.querySelectorAll("dl.pre-facts > div")) {
       const dt = clean(div.querySelector("dt")?.textContent);
@@ -151,7 +154,7 @@
 
     // Names on the live page are the most current: store them in the catalogue when this page is an item page.
     const here = parseId(location.pathname);
-    if (here && document.querySelector("h1")) {
+    if (here) {
       const info = readItemPage(document, here);
       const it = catalog.find((x) => x.id === here);
       if (it && it.name !== info.item_name) { it.name = info.item_name; await saveCatalog(catalog); }
@@ -211,7 +214,9 @@
       const id = parseId($("#pp-add").value);
       if (!id) return status("Not an ID or cozy.markets item URL.");
       if (!catalog.some((x) => x.id === id)) {
-        catalog.push({ id, name: `Item ${id}`, favorite: false });
+        let name = `Item ${id}`;
+        try { name = (await fetchItemPage(id)).item_name; } catch { /* placeholder until the next scan */ }
+        catalog.push({ id, name, favorite: false });
         await saveCatalog(catalog);
       }
       $("#pp-add").value = "";
