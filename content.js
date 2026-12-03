@@ -401,6 +401,10 @@
             <span class="meta" id="pageCount"></span>
           </div>
           <div class="row">
+            <input id="nf" type="search" placeholder="Show only… e.g. luk   or   claw attack   (comma = or)" aria-label="Show only items whose name contains these words">
+            <span class="meta" id="nfCount"></span>
+          </div>
+          <div class="row">
             <select id="cat" aria-label="Filter by category"></select>
             <select id="sort" aria-label="Sort">
               <option value="name">Name A–Z</option>
@@ -508,8 +512,15 @@
       return [...list].sort(by[prefs.sort] || by.name);
     }
 
+    // Name filter: every word must appear in the name; a comma separates alternatives ("luk, dex" = luk OR dex).
+    function nameMatch(it) {
+      const q = (prefs.nameFilter || "").toLowerCase().trim();
+      if (!q) return true;
+      const n = it.name.toLowerCase();
+      return q.split(",").some((alt) => alt.trim().split(/s+/).filter(Boolean).every((w) => n.includes(w)));
+    }
     function shown() {
-      return sorted(catalog.filter((it) => (prefs.filter === "All" || it.category === prefs.filter) && (!prefs.favsOnly || it.favorite)));
+      return sorted(catalog.filter((it) => (prefs.filter === "All" || it.category === prefs.filter) && (!prefs.favsOnly || it.favorite) && nameMatch(it)));
     }
 
     function freshClass(it) {
@@ -532,11 +543,14 @@
             <button data-del="${it.id}" title="Remove from list" aria-label="Remove ${esc(it.name)}">×</button>
           </div>
         </div>`).join("") : `<div class="empty">Nothing here yet. Open an item list on cozy.markets and press “+ Items on this page”, or type an ID.</div>`;
+      $("#nfCount").textContent = `${rows.length} shown`;
       $("#pageCount").textContent = `${itemsOnThisPage().length} item links on this page`;
       $("#scan").textContent = selected.size ? `Scan ${selected.size} selected` : "Scan selected";
       fillCats();
     }
 
+    $("#nf").value = prefs.nameFilter || "";
+    $("#nf").addEventListener("input", (e) => { prefs.nameFilter = e.target.value; savePrefs(); render(); });
     $("#cat").addEventListener("change", (e) => { prefs.filter = e.target.value; savePrefs(); render(); });
     $("#sort").addEventListener("change", (e) => { prefs.sort = e.target.value; savePrefs(); render(); });
     $("#favs").addEventListener("change", (e) => { prefs.favsOnly = e.target.checked; savePrefs(); render(); });
@@ -627,7 +641,7 @@
         status(`Stopped: ${err.message}`, "bad");
       } finally { setBusy(false); }
     });
-    $("#all").addEventListener("click", () => { shown().forEach((it) => selected.add(it.id)); render(); });
+    $("#all").addEventListener("click", () => { shown().forEach((it) => selected.add(it.id)); render(); });   // only what the filters show
     $("#none").addEventListener("click", () => { selected.clear(); render(); });
     $("#staleSel").addEventListener("click", () => {
       catalog.filter((it) => freshClass(it) !== "fresh").forEach((it) => selected.add(it.id));
