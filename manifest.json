@@ -1,20 +1,19 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.3.0",
-  "description": "Scan cozy.markets items (24 h), keep categories and last-scan times, and send scans to the local MSClassic hub. Reloads itself when the local files change.",
+  "version": "0.4.0",
+  "description": "Scan cozy.markets items (24 h), keep categories and scan times, read meowdb item cards you open, and send everything to the local MSClassic hub. Reloads itself when its files change.",
   "permissions": ["storage", "alarms"],
-  "host_permissions": ["https://cozy.markets/*", "https://meso.watch/*", "http://127.0.0.1:8770/*"],
+  "host_permissions": ["https://cozy.markets/*", "https://meso.watch/*", "https://meowdb.com/*", "http://127.0.0.1:8770/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
     {
-      "matches": ["https://cozy.markets/*", "https://meso.watch/*"],
+      "matches": ["https://cozy.markets/*", "https://meso.watch/*", "https://meowdb.com/*"],
       "js": ["content.js"],
       "run_at": "document_start"
     }
   ],
   "web_accessible_resources": [
-    { "resources": ["inject.js"], "matches": ["https://cozy.markets/*", "https://meso.watch/*"] }
-  ],
-  "icons": {}
+    { "resources": ["inject.js"], "matches": ["https://cozy.markets/*", "https://meso.watch/*", "https://meowdb.com/*"] }
+  ]
 }
