@@ -163,6 +163,50 @@
 
   // ---- listings ----
   // One shared gate keeps every request to the site at least DELAY_MS apart, however many run at once.
+  // ---- live console: everything the extension does, as it happens (open it with the MSC console button) ----
+  const LOGS = [];
+  let conHost = null, conRoot = null, conOpenState = false;
+  function log(level, msg) {
+    const e = { t: new Date(), level, msg: String(msg).slice(0, 400) };
+    LOGS.push(e); if (LOGS.length > 600) LOGS.shift();
+    try { (level === "error" ? console.error : console.log)("[MSClassic]", e.msg); } catch { /* ignore */ }
+    paintConsole();
+    if (level === "error") openConsole(true);
+  }
+  document.addEventListener("msc-log", (ev) => { try { log(ev.detail?.level || "info", ev.detail?.msg || ""); } catch { /* ignore */ } });
+  function ensureConsole() {
+    if (conHost || !document.documentElement) return;
+    conHost = document.createElement("div"); conHost.id = "msc-console-host";
+    conRoot = conHost.attachShadow({ mode: "open" });
+    conRoot.innerHTML = `<style>
+      .wrap{position:fixed;left:12px;bottom:12px;z-index:2147483646;font:12px/1.4 ui-monospace,Consolas,monospace;color:#e6e3de}
+      button{font:inherit;background:#2a2e33;color:#e6e3de;border:1px solid #4a525c;border-radius:6px;padding:3px 9px;cursor:pointer}
+      button:hover{border-color:#f0952e}
+      #pn{width:min(560px,92vw);background:#15181a;border:1px solid #4a525c;border-radius:8px;margin-bottom:6px;box-shadow:0 8px 24px #0009}
+      .bar{display:flex;gap:6px;align-items:center;padding:6px;border-bottom:1px solid #3a4048;flex-wrap:wrap}.bar b{margin-right:auto}
+      pre{margin:0;padding:8px;height:230px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+      .info{color:#cfd3d8}.ok{color:#7ee787}.warn{color:#e3b341}.error{color:#ff8b82}.dim{color:#8b949e}
+    </style><div class="wrap"><div id="pn" hidden><div class="bar"><b>MSClassic console</b><span id="st" class="dim"></span><button id="pz">Pause</button><button id="sp">Stop</button><button id="cp">Copy</button><button id="cl">Clear</button><button id="x" aria-label="Close">×</button></div><pre id="lg"></pre></div><button id="tg">MSC console (0)</button></div>`;
+    document.documentElement.appendChild(conHost);
+    conRoot.getElementById("tg").onclick = () => openConsole(!conOpenState);
+    conRoot.getElementById("x").onclick = () => openConsole(false);
+    conRoot.getElementById("cl").onclick = () => { LOGS.length = 0; paintConsole(); };
+    conRoot.getElementById("cp").onclick = () => { navigator.clipboard?.writeText(LOGS.map(fmtLine).join(String.fromCharCode(10))); log("info", "copied the log to the clipboard"); };
+    conRoot.getElementById("pz").onclick = () => { ctl.paused = !ctl.paused; log("warn", ctl.paused ? "paused by you" : "resumed"); };
+    conRoot.getElementById("sp").onclick = () => { ctl.stopped = true; ctl.paused = false; log("warn", "stop requested: what was read so far is kept"); };
+  }
+  const fmtLine = (e) => `${e.t.toLocaleTimeString("en-GB")} ${e.level.toUpperCase().padEnd(5)} ${e.msg}`;
+  function openConsole(on) { ensureConsole(); if (!conRoot) return; conOpenState = !!on; conRoot.getElementById("pn").hidden = !on; paintConsole(); }
+  function paintConsole() {
+    ensureConsole(); if (!conRoot) return;
+    conRoot.getElementById("tg").textContent = `MSC console (${LOGS.length})`;
+    conRoot.getElementById("pz").textContent = ctl.paused ? "Resume" : "Pause";
+    if (!conOpenState) return;
+    const lg = conRoot.getElementById("lg"), atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30;
+    lg.innerHTML = LOGS.slice(-250).map((e) => `<div class="${e.level}">${fmtLine(e).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch]))}</div>`).join("");
+    if (atEnd) lg.scrollTop = lg.scrollHeight;
+    conRoot.getElementById("st").textContent = ctl.stopped ? "stopping" : ctl.paused ? "paused" : "";
+  }
   // Pause / resume / stop for a running job: what was read so far is always kept and saved.
   const ctl = { paused: false, stopped: false };
   async function checkpoint() { while (ctl.paused && !ctl.stopped) await sleep(300); return ctl.stopped; }
@@ -190,13 +234,16 @@
     let backoff = 2000;
     for (let attempt = 1; ; attempt++) {
       await gate();
+      const t0 = performance.now();
       const resp = await fetch(url, { credentials: "same-origin" });
+      log(resp.ok ? "info" : "warn", `GET ${url.split("?")[0]} -> ${resp.status} (${Math.round(performance.now() - t0)} ms)`);
       if (resp.ok) { extraDelay = Math.max(0, extraDelay - 5); return resp.json(); }
       if ((resp.status === 429 || resp.status === 503) && attempt < tries) {
         const ra = Number(resp.headers.get("retry-after"));
         const wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : backoff;
         extraDelay = Math.min(1500, extraDelay + 150);
         noticeRate(wait, url);
+        log("warn", `site said slow down (${resp.status}): waiting ${Math.round(wait / 1000)} s, attempt ${attempt} of ${tries}`);
         backoff = Math.min(backoff * 2, 60000);
         await sleep(wait + Math.random() * 500);
         continue;
@@ -290,6 +337,7 @@
 
   async function sendToHub(path, body) {
     const resp = await fetch(`${HUB}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    log(resp.ok ? "ok" : "error", `hub POST ${path} -> ${resp.status}`);
     if (!resp.ok) throw new Error(`hub answered HTTP ${resp.status}`);
     return resp.json();
   }
@@ -942,7 +990,9 @@
   async function runJob(job) {
     const p = job.params || {};
     ctl.paused = false; ctl.stopped = false; jobBanner = true;
+    openConsole(true); log("info", `job ${job.id} (${job.kind}) started`);
     const progress = (t) => {
+      log("info", t);
       const label = ctl.stopped ? "stopping…" : ctl.paused ? "paused" : t;
       banner(`MSClassic: ${label}`, { actions: ctl.stopped ? [] : [{ label: ctl.paused ? "Resume" : "Pause", run: () => { ctl.paused = !ctl.paused; progress(t); } }, { label: "Stop and keep what was read", run: () => { ctl.stopped = true; ctl.paused = false; progress(t); } }] });
       postJob(job.id, { progress: ctl.paused ? "paused: " + t : t });
@@ -1019,6 +1069,7 @@
       }
       if (ctl.stopped) result = { ...result, stopped: true };
       jobBanner = false;
+      log("ok", `job ${job.id} finished${ctl.stopped ? " (stopped, data kept)" : ""}: ${JSON.stringify(result).slice(0, 200)}`);
       await postJob(job.id, { status: "done", progress: ctl.stopped ? "stopped (data kept)" : "done", result });
       const back = job.return_url;
       let cancelled = false;
@@ -1027,6 +1078,7 @@
       if (back) setTimeout(go, 3500);
     } catch (err) {
       jobBanner = false;
+      log("error", `job ${job.id} failed: ${err.message}`);
       await postJob(job.id, { status: "failed", progress: "failed", result: { error: err.message } });
       banner(`MSClassic: the job stopped (${err.message})`, { kind: "bad" });
     }
@@ -1036,10 +1088,11 @@
   async function runJobFromHash() {
     const m = /msc-job=([0-9a-f]{10})/.exec(location.hash) || /msc-job=([0-9a-f]{10})/.exec(sessionStorage.getItem("msc.job") || "");
     if (!m) return;
+    log("info", `job address found (#msc-job=${m[1]}), asking the hub for it…`);
     try { sessionStorage.setItem("msc.job", `msc-job=${m[1]}`); } catch { /* storage blocked */ }
     let job;
     try { job = (await getHub(`/api/jobs/${m[1]}`)).job; } catch { return; }
-    if (!job || job.status !== "pending") return;
+    if (!job || job.status !== "pending") { log("warn", `job ${m[1]} is ${job ? job.status : "unknown to the hub"}: nothing to run`); return; }
     // wait for the page's own script to settle, then run (the site is a single-page app)
     await sleep(800);
     runJob(job);
