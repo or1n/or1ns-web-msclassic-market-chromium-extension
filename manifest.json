@@ -1,15 +1,20 @@
 {
   "manifest_version": 3,
-  "name": "MSClassic Planner Export",
-  "version": "0.2.0",
-  "description": "Keep a list of cozy.markets item IDs, favourites included, and export the last 24 hours of listings for each selected item. Runs only when you press Scan.",
-  "permissions": ["storage"],
-  "host_permissions": ["https://cozy.markets/*", "http://127.0.0.1:8770/*"],
+  "name": "MSClassic Market Export",
+  "version": "0.3.0",
+  "description": "Scan cozy.markets items (24 h), keep categories and last-scan times, and send scans to the local MSClassic hub. Reloads itself when the local files change.",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://cozy.markets/*", "https://meso.watch/*", "http://127.0.0.1:8770/*"],
+  "background": { "service_worker": "background.js" },
   "content_scripts": [
     {
-      "matches": ["https://cozy.markets/*"],
+      "matches": ["https://cozy.markets/*", "https://meso.watch/*"],
       "js": ["content.js"],
-      "run_at": "document_idle"
+      "run_at": "document_start"
     }
-  ]
+  ],
+  "web_accessible_resources": [
+    { "resources": ["inject.js"], "matches": ["https://cozy.markets/*", "https://meso.watch/*"] }
+  ],
+  "icons": {}
 }
