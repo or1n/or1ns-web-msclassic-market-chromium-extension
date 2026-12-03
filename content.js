@@ -157,6 +157,7 @@
     const s = row.stats || {};
     return {
       price: row.price, qty: row.qty ?? 1,
+      stats: Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v === "number" && Number.isFinite(v))),
       watk: Number.isFinite(s.watk) ? s.watk : null,
       slots: Number.isFinite(s.slots) ? s.slots : null,
       max_slots: Number.isFinite(s.max_slots) ? s.max_slots : 7,
@@ -186,6 +187,12 @@
     a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+
+  async function getHub(path) {
+    const resp = await fetch(`${HUB}${path}`, { cache: "no-store" });
+    if (!resp.ok) throw new Error(`hub answered HTTP ${resp.status}`);
+    return resp.json();
   }
 
   async function sendToHub(path, body) {
@@ -305,11 +312,16 @@
             <button id="none">Clear</button>
             <button id="staleSel" title="Select items not scanned in the last 24 hours">Select stale (24 h)</button>
           </div>
-          <div class="status" id="alerts" role="status"></div>
+          <div class="status" id="alerts-box" role="status" style="white-space:pre-wrap"></div>
           <div class="list" id="list" role="list"></div>
           <div class="row">
             <button id="scan" class="primary">Scan selected</button>
             <button id="capture" title="Save this page and what the site calls, for learning">Capture page</button>
+          </div>
+          <div class="row">
+            <button id="card" title="On a meowdb item page: save its item card (stats, requirements) for the planner">Read item card</button>
+            <button id="alerts" title="Ask the hub which listings match your per-stat rules">Check alerts</button>
+            <button id="gaps" title="What data is still missing for your items">Data gaps</button>
           </div>
           <progress id="prog" value="0" max="1" class="hidden"></progress>
           <div class="status" id="status" role="status" aria-live="polite"></div>
@@ -560,6 +572,39 @@
       } finally {
         setBusy(false);
       }
+    });
+
+    // meowdb item card: read the page you have open and send it to the hub (no fetching from meowdb).
+    $("#card").addEventListener("click", async () => {
+      if (!/meowdb.com$/.test(location.hostname)) return status("Open a meowdb item page first (meowdb.com/msclassic/item-db/…).", "warn");
+      setBusy(true);
+      try {
+        const res = await sendToHub("/api/meowdb/card", { html: "<!doctype html>\n" + document.documentElement.outerHTML, url: location.href });
+        status(`Saved item card ${res.item_id} (${res.name}). Still missing: ${res.missing.length ? res.missing.join(", ") : "nothing"}.`, res.missing.length ? "warn" : "ok");
+      } catch (err) {
+        status(`Could not save the card (${err.message}). Start the hub first.`, "bad");
+      } finally { setBusy(false); }
+    });
+    $("#alerts").addEventListener("click", async () => {
+      try {
+        const a = await getHub("/api/alerts");
+        $("#alerts").textContent = "Check alerts";
+        $("#alerts").dataset.last = "1";
+        $("#alerts-box").textContent = a.alerts.length
+          ? a.alerts.slice(0, 12).map((x) => `${x.item}: ${x.price.toLocaleString("en-US")} (${x.share_of_usual != null ? Math.round(x.share_of_usual * 100) + "% of usual" : "usual unknown"}, ${x.stat} ${x.stat_value}, scanned ${x.scan_age_min} min ago)`).join("\n")
+          : "No matches in the last hour.";
+        status(`${a.alerts.length} alert(s), ${a.gaps.length} rule gap(s).`, a.alerts.length ? "ok" : "");
+      } catch (err) { status(`Alerts need the hub (${err.message}).`, "bad"); }
+    });
+    $("#gaps").addEventListener("click", async () => {
+      try {
+        const g = await getHub("/api/data-gaps");
+        $("#alerts-box").textContent = g.gaps.length
+          ? g.gaps.slice(0, 15).map((x) => `${x.name} (${x.item_id}): ${x.missing.join("; ")}`).join("
+")
+          : "No gaps for your list.";
+        status(`${g.gaps.length} item(s) with missing data. Meowdb cards on file: ${g.cards}.`, g.gaps.length ? "warn" : "ok");
+      } catch (err) { status(`Data gaps need the hub (${err.message}).`, "bad"); }
     });
 
     render();
