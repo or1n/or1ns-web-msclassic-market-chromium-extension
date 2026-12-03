@@ -1,40 +1,72 @@
-// MSClassic Planner Export, for cozy.markets. A panel on any cozy.markets page keeps a catalogue of item IDs
-// (with favourites) and scans the selected ones over the last 24 hours. Each export carries the item's name and
-// the facts printed on its item page (usual price, listed, sales, last sold, NPC price, times listed).
-// Scanning runs only when you press the button: it reads the listings API and each item page, one request at a
-// time, 100 ms apart. Shop names and usernames are NOT exported. Outliers are kept; the planner drops
-// prices under 10% of the median.
+// MSClassic Market Export (cozy.markets and meso.watch). Runs in the page; it reads only what you open.
+//  - Panel in a Shadow DOM (its CSS cannot clash with the site): dark / light / match browser, text size.
+//  - Catalogue of item IDs with categories, favourites, last-scan time and last lowest price. Sort and filter.
+//  - "Add items on this page" reads every item link on the list page you are viewing.
+//  - Scan (24 h only) reads the listings API and each item page, one request at a time, 100 ms apart.
+//    Results go to the local hub; if the hub is off, a file is downloaded instead.
+//  - Learning: records which network calls the page makes and which clicks you make (no bodies, no cookies),
+//    and "Capture page" saves the page HTML, scripts, styles and that log to the hub for later reading.
+// Shop names and usernames are NOT exported.
 (() => {
+  const HUB = "http://127.0.0.1:8770";
   const MAX_PAGES = 200;
   const DELAY_MS = 100;
-  const WINDOW_SECONDS = 86400; // 24 hours only
-  const HUB = "http://127.0.0.1:8770"; // the local hub (apps/hub), 127.0.0.1 only
-  const KEY = "msclassicCatalog.v1";
-
-  // Seed catalogue; names here are replaced by the name on the item page once it is read.
+  const WINDOW_SECONDS = 86400;
+  const CATALOG_KEY = "msc.catalog.v2";
+  const PREFS_KEY = "msc.prefs.v1";
+  const NET_KEY = "msc.net.v1";
+  const NET_MAX = 800;
+  const CATEGORIES = ["Claw", "Gloves", "Cape", "Earring", "Hat", "Overall", "Top", "Bottom", "Shoes", "Stars", "Scrolls", "Pet", "Cash", "Other"];
   const SEED = [
-    { id: 85, name: "Earring LUK Scroll: Chaos", category: "Scroll", favorite: false },
-    { id: 91, name: "Earring LUK Scroll: Greater", category: "Scroll", favorite: false },
-    { id: 97, name: "Earring LUK Scroll: Intermediate", category: "Scroll", favorite: false },
+    { id: 85, name: "Earring LUK Scroll: Chaos", category: "Scrolls", favorite: false },
+    { id: 91, name: "Earring LUK Scroll: Greater", category: "Scrolls", favorite: false },
+    { id: 97, name: "Earring LUK Scroll: Intermediate", category: "Scrolls", favorite: false },
     { id: 699, name: "Steel Slain", category: "Claw", favorite: true },
     { id: 1296, name: "Brown China Pants", category: "Bottom", favorite: false },
   ];
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const parseId = (text) => {
+  const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const slug = (s) => clean(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "item";
+  const itemIdOf = (text) => {
     const m = /\/items\/(\d+)/.exec(text) || /^\s*(\d+)\s*$/.exec(text);
     return m ? Number(m[1]) : null;
   };
-  const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
-  const slug = (s) => clean(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "item";
+  const ago = (iso) => {
+    if (!iso) return "never";
+    const m = Math.floor((Date.now() - Date.parse(iso)) / 60000);
+    if (m < 1) return "just now";
+    if (m < 60) return `${m} min ago`;
+    if (m < 1440) return `${Math.floor(m / 60)} h ago`;
+    return `${Math.floor(m / 1440)} d ago`;
+  };
 
-  // ---- item page -> name and facts (works on the live page and on a fetched copy) ----
-  // Reads the title, description and the "facts" list (dt/dd pairs), so nothing is guessed.
+  // Category guess from the name. You can always change it in the list.
+  function guessCategory(name) {
+    const n = name.toLowerCase();
+    if (/\b(wolbi|icicle|kumbi|mokbi|tobi|steely|star)\b/.test(n)) return "Stars";
+    if (/scroll/.test(n)) return "Scrolls";
+    if (/claw|slain|cleave/.test(n)) return "Claw";
+    if (/glove/.test(n)) return "Gloves";
+    if (/cape|napoleon/.test(n)) return "Cape";
+    if (/earring|pansy|emerald|maple leaf|skull|red-hearted/.test(n)) return "Earring";
+    if (/hat|sonata/.test(n)) return "Hat";
+    if (/overall/.test(n)) return "Overall";
+    if (/pants|bottom/.test(n)) return "Bottom";
+    if (/\btop\b|china top/.test(n)) return "Top";
+    if (/shoe|goni/.test(n)) return "Shoes";
+    if (/pet/.test(n)) return "Pet";
+    if (/crate|cash|nx\b/.test(n)) return "Cash";
+    return "Other";
+  }
+
+  // ---- item page: name, category and facts (works on the live page and on a fetched copy) ----
+  // The site logo is also an h1 on the live page, so the name comes from the title first.
   function readItemPage(doc, id) {
-    // The site logo is also an h1 on the live page, so the name comes from the title first.
-    const cutTitle = (t) => clean(t).replace(/\s*price\b.*$/i, "").replace(/\s*·.*$/, "").trim();
-    const ogTitle = cutTitle(doc.querySelector('meta[property="og:title"]')?.content);
-    const titleTag = cutTitle(doc.title);
+    const cut = (t) => clean(t).replace(/\s*price\b.*$/i, "").replace(/\s*·.*$/, "").trim();
+    const ogTitle = cut(doc.querySelector('meta[property="og:title"]')?.content);
+    const titleTag = cut(doc.title);
     const mainH1 = clean(doc.querySelector("main h1")?.textContent).replace(/\s*price\b.*$/i, "").trim();
     const bad = (t) => !t || /cozy market/i.test(t);
     const name = [ogTitle, titleTag, mainH1].find((t) => !bad(t)) || `Item ${id}`;
@@ -44,54 +76,59 @@
       const dd = div.querySelector("dd");
       if (!dt || !dd) continue;
       const note = clean(dd.querySelector("small")?.textContent);
-      const value = clean(dd.textContent).replace(note, "").trim();
-      facts[dt] = { value, note: note || null };
+      facts[dt] = { value: clean(dd.textContent).replace(note, "").trim(), note: note || null };
     }
+    const siteCat = clean(doc.querySelector(".pre-what")?.textContent) || null;
     return {
       item_id: id,
       item_name: name,
-      category: clean(doc.querySelector(".pre-what")?.textContent) || null,
+      site_category: siteCat,
+      category: siteCat && /cash/i.test(siteCat) ? "Cash" : guessCategory(name),
       description: clean(doc.querySelector('meta[name="description"]')?.content) || null,
       canonical_url: doc.querySelector('link[rel="canonical"]')?.href || null,
-      og_image: doc.querySelector('meta[property="og:image"]')?.content || null,
       facts,
     };
   }
 
-  // Fetch an item page the same way a visit does (one request, then the planner waits 100 ms).
   async function fetchItemPage(id) {
     const resp = await fetch(`/items/${id}`, { credentials: "same-origin" });
     if (!resp.ok) throw new Error(`item page ${id}: HTTP ${resp.status}`);
-    const html = await resp.text();
-    return readItemPage(new DOMParser().parseFromString(html, "text/html"), id);
+    return readItemPage(new DOMParser().parseFromString(await resp.text(), "text/html"), id);
   }
 
-  // ---- catalogue (chrome.storage.local) ----
-  async function loadCatalog() {
-    try {
-      const got = await chrome.storage.local.get(KEY);
-      if (Array.isArray(got[KEY])) return got[KEY];
-    } catch { /* fall back to the seed */ }
-    return SEED.map((x) => ({ ...x }));
+  // Item links on the list page you are viewing: { id, name }.
+  function itemsOnThisPage() {
+    const seen = new Map();
+    for (const a of document.querySelectorAll('a[href*="/items/"]')) {
+      const id = itemIdOf(a.getAttribute("href") || "");
+      if (!id) continue;
+      const name = clean(a.textContent) || clean(a.getAttribute("title")) || "";
+      if (!seen.has(id) || (!seen.get(id) && name)) seen.set(id, name);
+    }
+    return [...seen].map(([id, name]) => ({ id, name }));
   }
-  async function saveCatalog(list) {
-    try { await chrome.storage.local.set({ [KEY]: list }); } catch { /* not saved */ }
+
+  // ---- storage (per browser) ----
+  async function getKey(key, fallback) {
+    try { const got = await chrome.storage.local.get(key); if (got[key] !== undefined) return got[key]; } catch { /* blocked */ }
+    return fallback;
   }
+  async function setKey(key, value) {
+    try { await chrome.storage.local.set({ [key]: value }); } catch { /* not saved */ }
+  }
+  const newItem = (x) => ({ id: x.id, name: x.name || `Item ${x.id}`, category: x.category || guessCategory(x.name || ""), favorite: !!x.favorite, last_scanned: x.last_scanned || null, lowest: x.lowest ?? null, listings: x.listings ?? null });
 
   // ---- listings ----
-  function toRow(row) {
+  const toRow = (row) => {
     const s = row.stats || {};
     return {
-      price: row.price,
-      qty: row.qty ?? 1,
+      price: row.price, qty: row.qty ?? 1,
       watk: Number.isFinite(s.watk) ? s.watk : null,
       slots: Number.isFinite(s.slots) ? s.slots : null,
       max_slots: Number.isFinite(s.max_slots) ? s.max_slots : 7,
-      sold: row.sold === true,
-      confirmed: row.confirmed === true,
+      sold: row.sold === true, confirmed: row.confirmed === true,
     };
-  }
-
+  };
   async function captureListings(id, onStatus) {
     const rows = [];
     let page = 1, pages = 1;
@@ -99,7 +136,7 @@
       onStatus(`${id}: listings page ${page}${pages > 1 ? " of " + pages : ""}`);
       const url = `/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${WINDOW_SECONDS}&show=listed&group=1`;
       const resp = await fetch(url, { credentials: "same-origin" });
-      if (!resp.ok) throw new Error(`item ${id}, listings page ${page}: HTTP ${resp.status}`);
+      if (!resp.ok) throw new Error(`item ${id}, page ${page}: HTTP ${resp.status}`);
       const json = await resp.json();
       for (const r of json.rows || []) rows.push(toRow(r));
       pages = Math.min(json.pages || 1, MAX_PAGES);
@@ -113,173 +150,353 @@
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
-  // ---- panel ----
-  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  async function sendToHub(path, body) {
+    const resp = await fetch(`${HUB}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!resp.ok) throw new Error(`hub answered HTTP ${resp.status}`);
+    return resp.json();
+  }
 
-  async function init() {
-    let catalog = await loadCatalog();
+  // ---- learning: network log and clicks ----
+  let netBuffer = [];
+  let netFlush = null;
+  function recordNet(rec) {
+    netBuffer.push(rec);
+    if (netBuffer.length > NET_MAX) netBuffer = netBuffer.slice(-NET_MAX);
+    clearTimeout(netFlush);
+    netFlush = setTimeout(() => setKey(NET_KEY, netBuffer), 400);
+  }
+  window.addEventListener("message", (e) => {
+    if (e.source !== window || !e.data || !e.data.__msc) return;
+    recordNet(e.data.rec);
+  });
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest && e.target.closest("a,button,[role=button],input,select,summary,li,td");
+    if (!el || el.closest("#msc-panel-host")) return;
+    recordNet({ type: "click", tag: el.tagName.toLowerCase(), text: clean(el.textContent).slice(0, 80), href: el.getAttribute("href") || null, page: location.pathname + location.search, at: Date.now() });
+  }, true);
+
+  // Network recorder runs in the page itself (MAIN world), so it sees the site's own calls.
+  try {
+    const s = document.createElement("script");
+    s.src = chrome.runtime.getURL("inject.js");
+    (document.documentElement || document.head).appendChild(s);
+    s.remove();
+  } catch { /* extension context gone */ }
+
+  // ---- panel (Shadow DOM) ----
+  const STYLE = `
+    :host { all: initial; }
+    .panel { --bg:#ffffff; --fg:#1b1f27; --muted:#5b6370; --panel:#f5f7fa; --line:#d7dce3; --accent:#2e7dd7; --accent-fg:#ffffff; --ok:#1f8a4c; --warn:#a46a00; --bad:#c23b3b; --star:#c48a00;
+      position:fixed; right:12px; bottom:12px; z-index:2147483647; width:min(380px, calc(100vw - 24px)); max-height:78vh; display:flex; flex-direction:column;
+      background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.25);
+      font:13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; zoom:var(--scale,1); }
+    @media (prefers-color-scheme: dark) { .panel.auto { --bg:#1d212a; --fg:#eef1f6; --muted:#a6afbd; --panel:#262c37; --line:#3a4150; --accent:#63a8ff; --accent-fg:#0b1220; --ok:#5fd38f; --warn:#f0c24a; --bad:#ff8585; --star:#f5c542; } }
+    .panel.dark { --bg:#1d212a; --fg:#eef1f6; --muted:#a6afbd; --panel:#262c37; --line:#3a4150; --accent:#63a8ff; --accent-fg:#0b1220; --ok:#5fd38f; --warn:#f0c24a; --bad:#ff8585; --star:#f5c542; }
+    .panel.light { --bg:#ffffff; --fg:#1b1f27; --muted:#5b6370; --panel:#f5f7fa; --line:#d7dce3; --accent:#2e7dd7; --accent-fg:#ffffff; --ok:#1f8a4c; --warn:#8a5a00; --bad:#b42323; --star:#b07800; }
+    header { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line); }
+    header h1 { font-size:14px; margin:0; flex:1; }
+    header small { color:var(--muted); }
+    .body { overflow:auto; padding:10px 12px; display:grid; gap:8px; }
+    .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+    input[type=text], input[type=search], select { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:inherit; min-height:30px; box-sizing:border-box; }
+    input[type=text], input[type=search] { flex:1; min-width:0; }
+    button { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:5px 10px; font:inherit; min-height:30px; cursor:pointer; }
+    button:hover { border-color:var(--accent); }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+    button.primary { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); font-weight:700; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .list { max-height:38vh; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+    .item { display:grid; grid-template-columns:auto auto 1fr auto; gap:6px; align-items:center; padding:6px 8px; border-bottom:1px solid var(--line); }
+    .item:last-child { border-bottom:0; }
+    .item:hover { background:var(--panel); }
+    .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .meta { color:var(--muted); font-size:12px; }
+    .star { background:none; border:0; padding:0; min-height:0; font-size:16px; color:var(--muted); }
+    .star.on { color:var(--star); }
+    .stale { color:var(--warn); } .fresh { color:var(--ok); } .never { color:var(--bad); }
+    .chip { display:inline-block; font-size:11px; padding:1px 6px; border-radius:999px; background:var(--panel); border:1px solid var(--line); color:var(--muted); }
+    .status { min-height:1.4em; font-size:12px; color:var(--muted); white-space:pre-wrap; }
+    .status.ok { color:var(--ok); } .status.warn { color:var(--warn); } .status.bad { color:var(--bad); }
+    progress { width:100%; height:6px; accent-color:var(--accent); }
+    .hidden { display:none !important; }
+    .empty { color:var(--muted); padding:12px; text-align:center; }
+    @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
+  `;
+
+  async function initPanel() {
+    let catalog = (await getKey(CATALOG_KEY, null)) || SEED.map(newItem);
+    const prefs = await getKey(PREFS_KEY, { theme: "auto", scale: 1, sort: "name", filter: "All", favsOnly: false });
     const selected = new Set();
 
-    const panel = document.createElement("div");
-    panel.id = "msc-planner-panel";
-    panel.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;width:340px;max-height:70vh;display:flex;flex-direction:column;background:#1b1f2a;color:#eee;border-radius:10px;font:13px system-ui;box-shadow:0 2px 12px #000a";
-    panel.innerHTML = `
-      <div style="padding:8px 10px;display:flex;justify-content:space-between;align-items:center">
-        <b>Planner export (24 h)</b><button id="pp-min" type="button">–</button>
-      </div>
-      <div id="pp-body" style="padding:0 10px 10px;overflow:auto">
-        <input id="pp-search" placeholder="Search name or ID" style="width:100%;box-sizing:border-box;margin-bottom:6px">
-        <div style="display:flex;gap:6px;margin-bottom:6px">
-          <input id="pp-add" placeholder="Paste URL or ID to add" style="flex:1">
-          <button id="pp-add-go" type="button">Add</button>
+    const host = document.createElement("div");
+    host.id = "msc-panel-host";
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${STYLE}</style>
+      <div class="panel ${prefs.theme}" style="--scale:${prefs.scale}">
+        <header>
+          <h1>MSClassic Market Export <small id="ver"></small></h1>
+          <button id="theme" title="Theme: match browser, dark or light" aria-label="Change theme">◐</button>
+          <select id="scale" title="Text size" aria-label="Text size">
+            <option value="0.9">A−</option><option value="1">A</option><option value="1.15">A+</option><option value="1.3">A++</option>
+          </select>
+          <button id="min" title="Minimise" aria-label="Minimise panel">–</button>
+        </header>
+        <div class="body" id="body">
+          <div class="row">
+            <input id="q" type="search" placeholder="Type a name, ID or URL to add…" aria-label="Add item by name, ID or URL">
+            <button id="add" class="primary">Add</button>
+          </div>
+          <div class="row">
+            <button id="pageAdd" title="Add every item link on this page">+ Items on this page</button>
+            <span class="meta" id="pageCount"></span>
+          </div>
+          <div class="row">
+            <select id="cat" aria-label="Filter by category"></select>
+            <select id="sort" aria-label="Sort">
+              <option value="name">Name A–Z</option>
+              <option value="stale">Oldest scan first</option>
+              <option value="recent">Newest scan first</option>
+              <option value="price">Lowest price</option>
+              <option value="category">Category</option>
+            </select>
+            <label class="meta"><input type="checkbox" id="favs"> ★ only</label>
+          </div>
+          <div class="row">
+            <button id="all">Select shown</button>
+            <button id="none">Clear</button>
+            <button id="staleSel" title="Select items not scanned in the last 24 hours">Select stale (24 h)</button>
+          </div>
+          <div class="list" id="list" role="list"></div>
+          <div class="row">
+            <button id="scan" class="primary">Scan selected</button>
+            <button id="capture" title="Save this page and what the site calls, for learning">Capture page</button>
+          </div>
+          <progress id="prog" value="0" max="1" class="hidden"></progress>
+          <div class="status" id="status" role="status" aria-live="polite"></div>
         </div>
-        <label style="font-size:12px"><input id="pp-favs" type="checkbox"> Favourites only</label>
-        <div id="pp-list" style="margin:6px 0;max-height:40vh;overflow:auto"></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <button id="pp-all" type="button">Select shown</button>
-          <button id="pp-none" type="button">Clear</button>
-          <button id="pp-scan" type="button"><b>Scan selected</b></button>
-        </div>
-        <div id="pp-status" style="margin-top:6px;font-size:12px;white-space:pre-wrap"></div>
       </div>`;
-    document.body.appendChild(panel);
-    const $ = (sel) => panel.querySelector(sel);
-    const status = (t) => { $("#pp-status").textContent = t; };
+    document.documentElement.appendChild(host);
+    const $ = (sel) => root.querySelector(sel);
+    const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; };
+    $("#ver").textContent = `v${chrome.runtime.getManifest().version}`;
+    $("#scale").value = String(prefs.scale);
 
-    // Names on the live page are the most current: store them in the catalogue when this page is an item page.
-    const here = parseId(location.pathname);
-    if (here) {
-      const info = readItemPage(document, here);
-      const it = catalog.find((x) => x.id === here);
-      if (it && it.name !== info.item_name) { it.name = info.item_name; await saveCatalog(catalog); }
-      if (!it) { catalog.push({ id: here, name: info.item_name, favorite: false }); await saveCatalog(catalog); }
+    const save = () => setKey(CATALOG_KEY, catalog);
+    const savePrefs = () => setKey(PREFS_KEY, prefs);
+
+    // Theme cycles: match browser → dark → light.
+    $("#theme").addEventListener("click", () => {
+      prefs.theme = prefs.theme === "auto" ? "dark" : prefs.theme === "dark" ? "light" : "auto";
+      root.querySelector(".panel").className = `panel ${prefs.theme}`;
+      savePrefs();
+      status(`Theme: ${prefs.theme === "auto" ? "match browser" : prefs.theme}`);
+    });
+    $("#scale").addEventListener("change", (e) => {
+      prefs.scale = Number(e.target.value);
+      root.querySelector(".panel").style.setProperty("--scale", String(prefs.scale));
+      savePrefs();
+    });
+    $("#min").addEventListener("click", () => {
+      const b = $("#body");
+      b.classList.toggle("hidden");
+    });
+
+    // Categories filter, sorting and the list.
+    function fillCats() {
+      const used = new Set(catalog.map((x) => x.category));
+      const opts = ["All", ...CATEGORIES.filter((c) => used.has(c) || c === "Other")];
+      $("#cat").innerHTML = opts.map((c) => `<option ${c === prefs.filter ? "selected" : ""}>${esc(c)}</option>`).join("");
+    }
+    $("#sort").value = prefs.sort;
+    $("#favs").checked = prefs.favsOnly;
+
+    function sorted(list) {
+      const by = {
+        name: (a, b) => a.name.localeCompare(b.name),
+        stale: (a, b) => (Date.parse(a.last_scanned || 0) - Date.parse(b.last_scanned || 0)),
+        recent: (a, b) => (Date.parse(b.last_scanned || 0) - Date.parse(a.last_scanned || 0)),
+        price: (a, b) => (a.lowest ?? Infinity) - (b.lowest ?? Infinity),
+        category: (a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category) || a.name.localeCompare(b.name),
+      };
+      return [...list].sort(by[prefs.sort] || by.name);
     }
 
-    function visible() {
-      const q = $("#pp-search").value.trim().toLowerCase();
-      const favs = $("#pp-favs").checked;
-      return catalog.filter((it) =>
-        (!favs || it.favorite) &&
-        (!q || it.name.toLowerCase().includes(q) || String(it.id).includes(q)));
+    function shown() {
+      return sorted(catalog.filter((it) => (prefs.filter === "All" || it.category === prefs.filter) && (!prefs.favsOnly || it.favorite)));
+    }
+
+    function freshClass(it) {
+      if (!it.last_scanned) return "never";
+      return Date.now() - Date.parse(it.last_scanned) < 86400000 ? "fresh" : "stale";
     }
 
     function render() {
-      const rows = visible();
-      $("#pp-list").innerHTML = rows.length ? rows.map((it) => `
-        <div style="display:grid;grid-template-columns:auto auto 1fr auto;gap:6px;align-items:center;padding:3px 0;border-bottom:1px solid #333">
-          <input type="checkbox" data-sel="${it.id}" ${selected.has(it.id) ? "checked" : ""}>
-          <button type="button" data-fav="${it.id}" title="Favourite" style="background:none;border:0;color:${it.favorite ? "#f5c542" : "#777"};font-size:15px">★</button>
-          <span>${esc(it.name)}<br><small style="opacity:.6">ID ${it.id}${it.category ? " · " + esc(it.category) : ""}</small></span>
-          <span>
-            <a href="https://cozy.markets/items/${it.id}" style="color:#9cf">open</a>
-            <button type="button" data-del="${it.id}" title="Remove from list" style="background:none;border:0;color:#f88">×</button>
-          </span>
-        </div>`).join("") : `<div style="opacity:.6">No items. Add one with an ID or URL.</div>`;
+      const rows = shown();
+      $("#list").innerHTML = rows.length ? rows.map((it) => `
+        <div class="item" role="listitem" data-id="${it.id}">
+          <input type="checkbox" data-sel="${it.id}" aria-label="Select ${esc(it.name)}" ${selected.has(it.id) ? "checked" : ""}>
+          <button class="star ${it.favorite ? "on" : ""}" data-fav="${it.id}" title="Favourite" aria-label="Favourite">★</button>
+          <div style="min-width:0">
+            <div class="name" title="${esc(it.name)}">${esc(it.name)}</div>
+            <div class="meta"><span class="chip">${esc(it.category)}</span> ID ${it.id} · <span class="${freshClass(it)}">scanned ${esc(ago(it.last_scanned))}</span>${it.lowest ? ` · low ${it.lowest.toLocaleString("en-US")}` : ""}</div>
+          </div>
+          <div class="row" style="gap:4px">
+            <select data-cat="${it.id}" aria-label="Category for ${esc(it.name)}">${CATEGORIES.map((c) => `<option ${c === it.category ? "selected" : ""}>${c}</option>`).join("")}</select>
+            <button data-del="${it.id}" title="Remove from list" aria-label="Remove ${esc(it.name)}">×</button>
+          </div>
+        </div>`).join("") : `<div class="empty">Nothing here yet. Open an item list on cozy.markets and press “+ Items on this page”, or type an ID.</div>`;
+      $("#pageCount").textContent = `${itemsOnThisPage().length} item links on this page`;
+      $("#scan").textContent = selected.size ? `Scan ${selected.size} selected` : "Scan selected";
+      fillCats();
     }
 
-    $("#pp-search").addEventListener("input", render);
-    $("#pp-favs").addEventListener("change", render);
-    $("#pp-min").addEventListener("click", () => {
-      const b = $("#pp-body");
-      b.style.display = b.style.display === "none" ? "" : "none";
-    });
+    $("#cat").addEventListener("change", (e) => { prefs.filter = e.target.value; savePrefs(); render(); });
+    $("#sort").addEventListener("change", (e) => { prefs.sort = e.target.value; savePrefs(); render(); });
+    $("#favs").addEventListener("change", (e) => { prefs.favsOnly = e.target.checked; savePrefs(); render(); });
 
-    $("#pp-list").addEventListener("click", async (e) => {
+    $("#list").addEventListener("click", async (e) => {
       const fav = e.target.closest("[data-fav]");
       const del = e.target.closest("[data-del]");
-      if (fav) {
-        catalog.find((x) => x.id === Number(fav.dataset.fav)).favorite ^= true;
-      } else if (del) {
+      if (fav) { const it = catalog.find((x) => x.id === Number(fav.dataset.fav)); it.favorite = !it.favorite; await save(); render(); }
+      else if (del) {
         const id = Number(del.dataset.del);
-        catalog = catalog.filter((x) => x.id !== id);
-        selected.delete(id);
-      } else return;
-      await saveCatalog(catalog);
-      render();
-    });
-    $("#pp-list").addEventListener("change", (e) => {
-      const cb = e.target.closest("[data-sel]");
-      if (!cb) return;
-      const id = Number(cb.dataset.sel);
-      cb.checked ? selected.add(id) : selected.delete(id);
-    });
-
-    $("#pp-add-go").addEventListener("click", async () => {
-      const id = parseId($("#pp-add").value);
-      if (!id) return status("Not an ID or cozy.markets item URL.");
-      if (!catalog.some((x) => x.id === id)) {
-        let name = `Item ${id}`;
-        try { name = (await fetchItemPage(id)).item_name; } catch { /* placeholder until the next scan */ }
-        catalog.push({ id, name, favorite: false });
-        await saveCatalog(catalog);
+        catalog = catalog.filter((x) => x.id !== id); selected.delete(id);
+        await save(); render(); status("Removed from the list.");
       }
-      $("#pp-add").value = "";
-      status(`Added ${id}. Its name is read from the item page on the next scan.`);
-      render();
+    });
+    $("#list").addEventListener("change", (e) => {
+      const cb = e.target.closest("[data-sel]");
+      if (cb) { const id = Number(cb.dataset.sel); cb.checked ? selected.add(id) : selected.delete(id); render(); return; }
+      const sel = e.target.closest("[data-cat]");
+      if (sel) {
+        const it = catalog.find((x) => x.id === Number(sel.dataset.cat));
+        it.category = sel.value; save(); render(); status(`${it.name} is now in ${it.category}.`, "ok");
+      }
     });
 
-    $("#pp-all").addEventListener("click", () => { visible().forEach((it) => selected.add(it.id)); render(); });
-    $("#pp-none").addEventListener("click", () => { selected.clear(); render(); });
+    // Adding: by ID, by URL, or by name that is on this page. Names are read from the item page.
+    async function addIds(ids, names = {}) {
+      let added = 0;
+      for (const id of ids) {
+        if (catalog.some((x) => x.id === id)) continue;
+        let name = names[id] || "";
+        if (!name) { try { name = (await fetchItemPage(id)).item_name; } catch { name = `Item ${id}`; } }
+        catalog.push(newItem({ id, name, category: guessCategory(name) }));
+        added++;
+      }
+      await save(); render();
+      return added;
+    }
 
-    $("#pp-scan").addEventListener("click", async () => {
+    $("#add").addEventListener("click", async () => {
+      const text = $("#q").value.trim();
+      if (!text) return status("Type a name, an ID or an item URL.", "warn");
+      const id = itemIdOf(text);
+      if (id) {
+        const n = await addIds([id]);
+        $("#q").value = "";
+        return status(n ? `Added ${catalog.find((x) => x.id === id).name} (${id}).` : `${id} is already in the list.`, n ? "ok" : "warn");
+      }
+      // By name: match the item links on this page, then the list.
+      const needle = text.toLowerCase();
+      const hits = itemsOnThisPage().filter((x) => x.name.toLowerCase().includes(needle));
+      if (!hits.length) return status(`No item named “${text}” on this page. Search on cozy.markets, open the results, then press “+ Items on this page”.`, "warn");
+      const names = Object.fromEntries(hits.map((h) => [h.id, h.name]));
+      const n = await addIds(hits.map((h) => h.id), names);
+      $("#q").value = "";
+      status(`Added ${n} of ${hits.length} matching items.`, n ? "ok" : "warn");
+    });
+    $("#q").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#add").click(); });
+
+    $("#pageAdd").addEventListener("click", async () => {
+      const items = itemsOnThisPage();
+      if (!items.length) return status("No item links on this page.", "warn");
+      const names = Object.fromEntries(items.map((x) => [x.id, x.name]));
+      const n = await addIds(items.map((x) => x.id), names);
+      status(`Added ${n} new item(s) from this page (${items.length} links found).`, n ? "ok" : "");
+    });
+
+    $("#all").addEventListener("click", () => { shown().forEach((it) => selected.add(it.id)); render(); });
+    $("#none").addEventListener("click", () => { selected.clear(); render(); });
+    $("#staleSel").addEventListener("click", () => {
+      catalog.filter((it) => freshClass(it) !== "fresh").forEach((it) => selected.add(it.id));
+      render(); status(`${selected.size} item(s) not scanned in the last 24 hours selected.`);
+    });
+
+    // Scan: name and category from the item page, listings for the last 24 h, then the hub.
+    function setBusy(busy) {
+      $("#scan").disabled = busy; $("#capture").disabled = busy; $("#prog").classList.toggle("hidden", !busy);
+    }
+    $("#scan").addEventListener("click", async () => {
       const ids = [...selected];
-      if (!ids.length) return status("Tick at least one item.");
-      const btn = $("#pp-scan");
-      btn.disabled = true;
+      if (!ids.length) return status("Tick at least one item first.", "warn");
+      setBusy(true);
       const out = [];
+      const prog = $("#prog");
+      prog.max = ids.length; prog.value = 0;
       try {
         for (const id of ids) {
-          status(`${out.length + 1}/${ids.length}: reading item page ${id}`);
+          status(`${out.length + 1}/${ids.length}: reading item ${id}`);
           const page = await fetchItemPage(id);
           await sleep(DELAY_MS);
-          const rows = await captureListings(id, status);
-          const it = catalog.find((x) => x.id === id);
-          if (it) it.name = page.item_name;
-          out.push({ ...page, listings_window: "24 hours", captured_listings: rows.length, listings: rows });
-          status(`Scanned ${out.length} of ${ids.length}: ${page.item_name} (${rows.length} listings)`);
+          const rows = await captureListings(id, (t) => status(t));
+          const it = catalog.find((x) => x.id === id) || newItem({ id, name: page.item_name });
+          const lows = rows.map((r) => r.price).filter((p) => Number.isFinite(p) && p > 0);
+          Object.assign(it, { name: page.item_name, category: it.category || page.category, last_scanned: new Date().toISOString(), lowest: lows.length ? Math.min(...lows) : null, listings: rows.length });
+          if (!catalog.some((x) => x.id === id)) catalog.push(it);
+          out.push({ ...page, category: it.category, listings_window: "24 hours", captured_listings: rows.length, captured_at: new Date().toISOString(), listings: rows });
+          prog.value = out.length;
           await sleep(DELAY_MS);
         }
-        await saveCatalog(catalog);
+        await save();
+        selected.clear();
         render();
-        const payload = {
-          format: "msclassic-market-v3",
-          source: "cozy.markets",
-          window: "24 hours",
-          window_seconds: WINDOW_SECONDS,
-          captured_at: new Date().toISOString(),
-          items: out,
-        };
-        const counted = out.reduce((a, b) => a + b.listings.length, 0);
-        // First choice: the local hub (data goes straight into msclassic/data). If the hub is not running, save a file.
+        const payload = { format: "msclassic-market-v3", source: location.hostname, window: "24 hours", window_seconds: WINDOW_SECONDS, captured_at: new Date().toISOString(), items: out };
+        const listings = out.reduce((a, b) => a + b.listings.length, 0);
         try {
-          const resp = await fetch(`${HUB}/api/ingest`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          if (!resp.ok) throw new Error(`hub answered HTTP ${resp.status}`);
-          status(`Saved to the hub: ${out.length} item(s), ${counted} listings.`);
+          const res = await sendToHub("/api/ingest", payload);
+          status(`Saved to the hub: ${out.length} item(s), ${listings} listings (${res.saved.length} files).`, "ok");
         } catch (hubErr) {
           const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-          const name = out.length === 1 ? `cozy-${out[0].item_id}-${slug(out[0].item_name)}-24h-${stamp}.json` : `cozy-scan-${out.length}-items-24h-${stamp}.json`;
-          download(name, JSON.stringify(payload, null, 2));
-          status(`Hub not reachable (${hubErr.message}). Saved as a file instead: ${counted} listings.`);
+          download(out.length === 1 ? `cozy-${out[0].item_id}-${slug(out[0].item_name)}-24h-${stamp}.json` : `cozy-scan-${out.length}-items-24h-${stamp}.json`, JSON.stringify(payload, null, 2));
+          status(`Hub not reachable, saved a file instead: ${listings} listings.`, "warn");
         }
       } catch (err) {
-        status(`Stopped: ${err.message}. Nothing saved.`);
+        status(`Stopped: ${err.message}. Items finished before this are kept.`, "bad");
+        await save(); render();
       } finally {
-        btn.disabled = false;
+        setBusy(false);
+      }
+    });
+
+    // Learning: save this page (HTML, scripts, styles) and the network and click log to the hub.
+    $("#capture").addEventListener("click", async () => {
+      setBusy(true);
+      try {
+        const resources = [
+          ...[...document.scripts].map((s) => ({ kind: "script", src: s.src || null, inline: s.src ? null : s.textContent.length })),
+          ...[...document.querySelectorAll('link[rel="stylesheet"],link[rel="modulepreload"],link[rel="preload"]')].map((l) => ({ kind: l.rel, href: l.href })),
+        ];
+        const net = await getKey(NET_KEY, netBuffer);
+        const res = await sendToHub("/api/research/capture", {
+          site: location.hostname, url: location.href, title: document.title, reason: "manual",
+          html: "<!doctype html>\n" + document.documentElement.outerHTML, net, resources,
+        });
+        status(`Captured this page for learning: ${res.saved}`, "ok");
+      } catch (err) {
+        status(`Could not save the capture (${err.message}). Start the hub first.`, "bad");
+      } finally {
+        setBusy(false);
       }
     });
 
     render();
   }
 
-  init();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initPanel);
+  else initPanel();
 })();
