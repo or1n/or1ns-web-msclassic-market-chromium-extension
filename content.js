@@ -210,14 +210,14 @@
       sold: row.sold === true, confirmed: row.confirmed === true,
     };
   };
-  async function captureListings(id, onStatus, windowSeconds = WINDOW_SECONDS) {
+  async function captureListings(id, onStatus, windowSeconds = WINDOW_SECONDS, maxPages = MAX_PAGES) {
     const rows = [];
     let page = 1, pages = 1;
     do {
       onStatus(`${id}: listings page ${page}${pages > 1 ? " of " + pages : ""}`);
       const json = await getJson(`/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`);
       for (const r of json.rows || []) rows.push(toRow(r));
-      pages = Math.min(json.pages || 1, MAX_PAGES);
+      pages = Math.min(json.pages || 1, maxPages);
       page++;
     } while (page <= pages);
     return rows;
@@ -942,7 +942,7 @@
         await pool(ids, 2, async (id) => {
           try {
             const page = await fetchItemPage(id);
-            const rows = await captureListings(id, () => {}, windowSec);
+            const rows = await captureListings(id, () => {}, windowSec, Number(p.max_pages) || MAX_PAGES);
             items.push({ ...page, listings_window: "scan", captured_listings: rows.length, listings: rows });
             progress(`scanned ${++n} of ${ids.length}: ${page.item_name}`);
           } catch (err) { failed.push(id); progress(`skipped item ${id} (${err.message}); ${++n} of ${ids.length}`); }
