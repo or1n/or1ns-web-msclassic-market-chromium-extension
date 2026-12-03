@@ -8,17 +8,17 @@
     "kerning.gg": { path: "/game/item-index.json", parse: (j) => (Array.isArray(j) ? j : []).map((a) => ({ id: a[0], name: a[1], category: a[2] })) },
     "msclassicfashion.com": {
       path: "/maple/characters/index.json",
+      // index.json: { data: { version, source, zmap, smap, items: { "<game id>": "<path of that item's sprite data>" } } }
       parse: (j) => {
-        const d = j && j.data !== undefined ? j.data : j;
-        const list = Array.isArray(d) ? d : d && typeof d === "object" ? Object.entries(d).map(([k, v]) => (v && typeof v === "object" ? { id: v.id ?? k, ...v } : { id: k, name: String(v) })) : [];
-        return list.map((x) => (Array.isArray(x) ? { id: x[0], name: x[1], category: x[2] } : { id: x.id ?? x.itemId ?? x.code, name: x.name ?? x.n ?? null, category: x.category ?? x.type ?? x.slot ?? null, meta: x }))
-          .filter((x) => x.id != null);
+        const items = j && j.data && j.data.items;
+        if (!items || typeof items !== "object") return [];
+        return Object.entries(items).map(([id, file]) => ({ id, name: null, category: null, meta: { file } }));
       },
     },
   };
   const src = SOURCES[host];
   if (!src) return;
-  const KEY = `msc.ids.${host}`;
+  const KEY = `msc.ids2.${host}`;
   (async () => {
     try {
       const got = await chrome.storage.local.get(KEY);
