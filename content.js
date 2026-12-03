@@ -600,8 +600,7 @@
       try {
         const g = await getHub("/api/data-gaps");
         $("#alerts-box").textContent = g.gaps.length
-          ? g.gaps.slice(0, 15).map((x) => `${x.name} (${x.item_id}): ${x.missing.join("; ")}`).join("
-")
+          ? g.gaps.slice(0, 15).map((x) => `${x.name} (${x.item_id}): ${x.missing.join("; ")}`).join("\n")
           : "No gaps for your list.";
         status(`${g.gaps.length} item(s) with missing data. Meowdb cards on file: ${g.cards}.`, g.gaps.length ? "warn" : "ok");
       } catch (err) { status(`Data gaps need the hub (${err.message}).`, "bad"); }
