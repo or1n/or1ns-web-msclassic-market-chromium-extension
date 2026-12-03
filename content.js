@@ -8,6 +8,7 @@
   const MAX_PAGES = 200;
   const DELAY_MS = 100;
   const WINDOW_SECONDS = 86400; // 24 hours only
+  const HUB = "http://127.0.0.1:8770"; // the local hub (apps/hub), 127.0.0.1 only
   const KEY = "msclassicCatalog.v1";
 
   // Seed catalogue; names here are replaced by the name on the item page once it is read.
@@ -241,17 +242,30 @@
         }
         await saveCatalog(catalog);
         render();
-        const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-        const name = out.length === 1 ? `cozy-${out[0].item_id}-${slug(out[0].item_name)}-24h-${stamp}.json` : `cozy-scan-${out.length}-items-24h-${stamp}.json`;
-        download(name, JSON.stringify({
+        const payload = {
           format: "msclassic-market-v3",
           source: "cozy.markets",
           window: "24 hours",
           window_seconds: WINDOW_SECONDS,
           captured_at: new Date().toISOString(),
           items: out,
-        }, null, 2));
-        status(`Done: ${out.length} item(s), ${out.reduce((a, b) => a + b.listings.length, 0)} listings saved.`);
+        };
+        const counted = out.reduce((a, b) => a + b.listings.length, 0);
+        // First choice: the local hub (data goes straight into msclassic/data). If the hub is not running, save a file.
+        try {
+          const resp = await fetch(`${HUB}/api/ingest`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!resp.ok) throw new Error(`hub answered HTTP ${resp.status}`);
+          status(`Saved to the hub: ${out.length} item(s), ${counted} listings.`);
+        } catch (hubErr) {
+          const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+          const name = out.length === 1 ? `cozy-${out[0].item_id}-${slug(out[0].item_name)}-24h-${stamp}.json` : `cozy-scan-${out.length}-items-24h-${stamp}.json`;
+          download(name, JSON.stringify(payload, null, 2));
+          status(`Hub not reachable (${hubErr.message}). Saved as a file instead: ${counted} listings.`);
+        }
       } catch (err) {
         status(`Stopped: ${err.message}. Nothing saved.`);
       } finally {
