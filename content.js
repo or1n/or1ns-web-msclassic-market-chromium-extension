@@ -96,6 +96,40 @@
     return readItemPage(new DOMParser().parseFromString(await resp.text(), "text/html"), id);
   }
 
+  // "FM usual" from the item page facts, as a number of mesos (e.g. "~330,000 mesos" -> 330000).
+  const usualOf = (page) => {
+    const v = page && page.facts && page.facts["FM usual"] ? page.facts["FM usual"].value : "";
+    const n = Number(String(v).replace(/[^0-9]/g, ""));
+    return n > 0 ? n : null;
+  };
+  const fmt = (n) => (Number.isFinite(n) ? n.toLocaleString("en-US") : "n/a");
+  const linkSig = () => [...document.querySelectorAll('a[href*="/items/"]')].map((a) => a.getAttribute("href")).join("|");
+  function waitForChange(before, ms) {
+    return new Promise((resolve) => {
+      const t0 = Date.now();
+      const iv = setInterval(() => {
+        if (linkSig() !== before || Date.now() - t0 > ms) { clearInterval(iv); resolve(); }
+      }, 150);
+    });
+  }
+  // Walks the pager ("›") of the list you are viewing and returns every item id on it.
+  async function walkListPages(onStatus) {
+    const found = new Map();
+    let pageNo = 1;
+    for (;;) {
+      for (const x of itemsOnThisPage()) if (!found.has(x.id)) found.set(x.id, x);
+      onStatus(`Page ${pageNo}: ${found.size} items so far`);
+      const next = [...document.querySelectorAll("button, a")].find((b) => /next page/i.test(b.getAttribute("aria-label") || "") || clean(b.textContent) === "›");
+      if (!next || next.disabled || pageNo >= 200) break;
+      const before = linkSig();
+      next.click();
+      await waitForChange(before, 4000);
+      await sleep(DELAY_MS);
+      pageNo++;
+    }
+    return [...found.values()];
+  }
+
   // Item links on the list page you are viewing: { id, name }.
   function itemsOnThisPage() {
     const seen = new Map();
@@ -252,6 +286,7 @@
           </div>
           <div class="row">
             <button id="pageAdd" title="Add every item link on this page">+ Items on this page</button>
+            <button id="listAll" title="Walk every page of this list (pager) and add all items with their usual price">Scan all pages of this list</button>
             <span class="meta" id="pageCount"></span>
           </div>
           <div class="row">
@@ -270,6 +305,7 @@
             <button id="none">Clear</button>
             <button id="staleSel" title="Select items not scanned in the last 24 hours">Select stale (24 h)</button>
           </div>
+          <div class="status" id="alerts" role="status"></div>
           <div class="list" id="list" role="list"></div>
           <div class="row">
             <button id="scan" class="primary">Scan selected</button>
@@ -285,7 +321,10 @@
     $("#ver").textContent = `v${chrome.runtime.getManifest().version}`;
     $("#scale").value = String(prefs.scale);
 
-    const save = () => setKey(CATALOG_KEY, catalog);
+    const save = async () => {
+      await setKey(CATALOG_KEY, catalog);
+      try { await sendToHub("/api/catalog", { items: catalog.map((x) => ({ id: x.id, name: x.name, category: x.category, favorite: x.favorite, last_scanned: x.last_scanned, lowest: x.lowest, listings: x.listings, usual: x.usual ?? null, crate: x.crate ?? null, source: location.hostname })) }); } catch { /* hub off: kept locally */ }
+    };
     const savePrefs = () => setKey(PREFS_KEY, prefs);
 
     // Theme cycles: match browser → dark → light.
@@ -405,8 +444,7 @@
       const needle = text.toLowerCase();
       const hits = itemsOnThisPage().filter((x) => x.name.toLowerCase().includes(needle));
       if (!hits.length) return status(`No item named “${text}” on this page. Search on cozy.markets, open the results, then press “+ Items on this page”.`, "warn");
-      const names = Object.fromEntries(hits.map((h) => [h.id, h.name]));
-      const n = await addIds(hits.map((h) => h.id), names);
+      const n = await addIds(hits.map((h) => h.id));
       $("#q").value = "";
       status(`Added ${n} of ${hits.length} matching items.`, n ? "ok" : "warn");
     });
@@ -415,11 +453,36 @@
     $("#pageAdd").addEventListener("click", async () => {
       const items = itemsOnThisPage();
       if (!items.length) return status("No item links on this page.", "warn");
-      const names = Object.fromEntries(items.map((x) => [x.id, x.name]));
-      const n = await addIds(items.map((x) => x.id), names);
+      const n = await addIds(items.map((x) => x.id));
       status(`Added ${n} new item(s) from this page (${items.length} links found).`, n ? "ok" : "");
     });
 
+    $("#listAll").addEventListener("click", async () => {
+      const u = new URL(location.href);
+      const cat = u.searchParams.get("cat") || "";
+      const crate = u.searchParams.get("crate") || "";
+      setBusy(true);
+      try {
+        const links = await walkListPages((t) => status(t));
+        const isCash = /cash/i.test(cat);
+        let n = 0;
+        for (const x of links) {
+          status(`Reading usual price ${n + 1}/${links.length}: ${x.name || x.id}`);
+          let page = null;
+          try { page = await fetchItemPage(x.id); } catch { /* keep the id; the next scan reads it */ }
+          const it = catalog.find((c) => c.id === x.id) || newItem({ id: x.id, name: page ? page.item_name : x.name });
+          if (page) { it.name = page.item_name; it.usual = usualOf(page); it.category = isCash ? "Cash" : it.category; }
+          if (crate) it.crate = crate;
+          if (!catalog.some((c) => c.id === x.id)) catalog.push(it);
+          n++;
+          await sleep(DELAY_MS);
+        }
+        await save(); render();
+        status(`Done: ${n} items from ${links.length ? "this list" : "no list"}${crate ? " (crate " + crate + ")" : ""}. Usual prices are stored; listings were not read.`, "ok");
+      } catch (err) {
+        status(`Stopped: ${err.message}`, "bad");
+      } finally { setBusy(false); }
+    });
     $("#all").addEventListener("click", () => { shown().forEach((it) => selected.add(it.id)); render(); });
     $("#none").addEventListener("click", () => { selected.clear(); render(); });
     $("#staleSel").addEventListener("click", () => {
@@ -436,6 +499,7 @@
       if (!ids.length) return status("Tick at least one item first.", "warn");
       setBusy(true);
       const out = [];
+      const cheap = [];
       const prog = $("#prog");
       prog.max = ids.length; prog.value = 0;
       try {
@@ -448,12 +512,16 @@
           const lows = rows.map((r) => r.price).filter((p) => Number.isFinite(p) && p > 0);
           Object.assign(it, { name: page.item_name, category: it.category || page.category, last_scanned: new Date().toISOString(), lowest: lows.length ? Math.min(...lows) : null, listings: rows.length });
           if (!catalog.some((x) => x.id === id)) catalog.push(it);
+          it.usual = usualOf(page) ?? it.usual ?? null;
+          if (it.usual && lows.length && Math.min(...lows) < it.usual * 0.7) cheap.push(`${it.name}: ${fmt(Math.min(...lows))} (usual ${fmt(it.usual)})`);
           out.push({ ...page, category: it.category, listings_window: "24 hours", captured_listings: rows.length, captured_at: new Date().toISOString(), listings: rows });
           prog.value = out.length;
           await sleep(DELAY_MS);
         }
         await save();
         selected.clear();
+        $("#alerts").textContent = cheap.length ? ["Cheap now (under 70% of usual):", ...cheap].join("\n") : "";
+        $("#alerts").className = cheap.length ? "status ok" : "status";
         render();
         const payload = { format: "msclassic-market-v3", source: location.hostname, window: "24 hours", window_seconds: WINDOW_SECONDS, captured_at: new Date().toISOString(), items: out };
         const listings = out.reduce((a, b) => a + b.listings.length, 0);
