@@ -153,14 +153,34 @@
   const newItem = (x) => ({ id: x.id, name: x.name || `Item ${x.id}`, category: x.category || guessCategory(x.name || ""), favorite: !!x.favorite, last_scanned: x.last_scanned || null, lowest: x.lowest ?? null, listings: x.listings ?? null });
 
   // ---- listings ----
+  // One shared gate keeps every request to the site at least DELAY_MS apart, however many run at once.
+  let nextSlot = 0;
+  async function gate() {
+    const now = Date.now();
+    const wait = Math.max(0, nextSlot - now);
+    nextSlot = Math.max(now, nextSlot) + DELAY_MS;
+    if (wait) await sleep(wait);
+  }
+  async function getJson(url) {
+    await gate();
+    const resp = await fetch(url, { credentials: "same-origin" });
+    if (!resp.ok) throw new Error(`${url.split("?")[0]}: HTTP ${resp.status}`);
+    return resp.json();
+  }
+
+  // One listing as the site's API gives it: price each (unit_price), when it was listed (at), every stat shown.
   const toRow = (row) => {
     const s = row.stats || {};
     return {
-      price: row.price, qty: row.qty ?? 1,
+      price: Number.isFinite(row.unit_price) ? row.unit_price : row.price,
+      qty: row.qty ?? 1, stock: row.stock ?? null,
+      listed_at: Number.isFinite(row.at) ? new Date(row.at * 1000).toISOString() : null,
+      vs_fm: Number.isFinite(row.vs_fm) ? row.vs_fm : null,
+      channel: row.channel ?? null, room: row.fm_room ?? null,
       stats: Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v === "number" && Number.isFinite(v))),
       watk: Number.isFinite(s.watk) ? s.watk : null,
       slots: Number.isFinite(s.slots) ? s.slots : null,
-      max_slots: Number.isFinite(s.max_slots) ? s.max_slots : 7,
+      max_slots: Number.isFinite(s.max_slots) ? s.max_slots : null,
       sold: row.sold === true, confirmed: row.confirmed === true,
     };
   };
@@ -169,16 +189,45 @@
     let page = 1, pages = 1;
     do {
       onStatus(`${id}: listings page ${page}${pages > 1 ? " of " + pages : ""}`);
-      const url = `/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`;
-      const resp = await fetch(url, { credentials: "same-origin" });
-      if (!resp.ok) throw new Error(`item ${id}, page ${page}: HTTP ${resp.status}`);
-      const json = await resp.json();
+      const json = await getJson(`/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`);
       for (const r of json.rows || []) rows.push(toRow(r));
       pages = Math.min(json.pages || 1, MAX_PAGES);
       page++;
-      if (page <= pages) await sleep(DELAY_MS);
     } while (page <= pages);
     return rows;
+  }
+
+  // The site's own item list (the same data its list page shows): every page of a filter such as cat=Equip&job=Any&sub=Earring.
+  // Each row: id, name, lvl (level), fm (usual price), low, median, count (listed), sold, last_at, trend7, sub, job, cat.
+  async function listItems(params, onStatus = () => {}) {
+    const out = new Map();
+    let page = 1, pages = 1;
+    do {
+      const q = new URLSearchParams(params);
+      q.set("page", String(page)); q.set("size", "100");
+      const json = await getJson(`/api/items?${q}`);
+      for (const r of json.rows || []) out.set(r.id, r);
+      pages = Math.min(json.pages || 1, 60);
+      onStatus(`List page ${page} of ${pages}: ${out.size} items`);
+      page++;
+    } while (page <= pages);
+    return [...out.values()];
+  }
+
+  // Base stats, level, stat ranges and the game's item id for one item (the site's item data).
+  async function itemDetail(id) {
+    const d = await getJson(`/api/items/${id}?chart=cols`);
+    const info = d.info || {};
+    return { id, name: d.name, type: info.type ?? null, subtype: info.subtype ?? null, level: info.levelReq ?? null, game_id: info.iconKey ? Number(info.iconKey) : null, base_stats: info.stats || {}, stat_ranges: d.stat_ranges || {}, market: d.stats || null, captured_at: new Date().toISOString() };
+  }
+
+  // Run tasks with limited parallelism; the gate above still spaces the requests.
+  async function pool(items, size, worker) {
+    let i = 0;
+    const lanes = Array.from({ length: Math.min(size, items.length) }, async () => {
+      while (i < items.length) { const mine = items[i++]; await worker(mine); }
+    });
+    await Promise.all(lanes);
   }
 
   function download(name, text) {
@@ -323,34 +372,33 @@
             <button id="none">Clear</button>
             <button id="staleSel" title="Select items not scanned in the last 24 hours">Select stale (24 h)</button>
           </div>
-          <section class="filter" aria-label="Filtered scan of this list">
-            <div class="row"><b>Filtered scan of this list</b></div>
+          <section class="filter" aria-label="Hunt: scan this list and find the cheapest items with a stat">
+            <div class="row"><b>Hunt (this list)</b> <span class="meta" id="hList"></span></div>
             <div class="row">
-              <select id="fWin" aria-label="Time window">
-                <option value="1800">Last 30 min</option>
-                <option value="3600" selected>Last 1 h</option>
-                <option value="86400">Last 24 h</option>
+              <select id="hStat" aria-label="Stat">
+                <option value="luk">LUK</option><option value="dex">DEX</option><option value="str">STR</option><option value="int">INT</option>
+                <option value="watk">W.ATT</option><option value="matk">M.ATT</option><option value="critDamage">Crit damage</option><option value="critRate">Crit rate</option>
+                <option value="acc">Accuracy</option><option value="avoid">Avoid</option><option value="speed">Speed</option><option value="jump">Jump</option>
               </select>
-              <select id="fStat" aria-label="Stat to check">
-                <option value="luk">LUK</option>
-                <option value="dex">DEX</option>
-                <option value="str">STR</option>
-                <option value="watk">W.ATT</option>
-                <option value="crit_dmg">Crit damage</option>
-                <option value="crit_rate">Crit rate</option>
-              </select>
-              <input id="fMin" type="number" min="0" step="1" value="1" aria-label="Minimum value">
+              <label class="meta">at least +<input id="hMin" type="number" min="0" step="1" value="1" style="width:3.2em" aria-label="Minimum stat value"></label>
+              <label class="meta">up to level <input id="hLvl" type="number" min="0" max="250" step="1" value="50" style="width:3.4em" aria-label="Highest level"></label>
             </div>
             <div class="row">
-              <select id="fSort" aria-label="Sort results">
-                <option value="price">Cheapest first</option>
-                <option value="stat">Highest stat first</option>
-                <option value="newest">Newest first</option>
+              <select id="hWin" aria-label="Listed within">
+                <option value="1800">Last 30 min</option><option value="3600" selected>Last 1 hour</option><option value="21600">Last 6 hours</option><option value="86400">Last 24 hours</option>
               </select>
-              <button id="fGo" class="primary">Scan with filter</button>
+              <select id="hSort" aria-label="Sort">
+                <option value="price">Cheapest first</option><option value="newest">Newest first</option><option value="stat">Highest stat first</option>
+              </select>
+              <label class="meta" title="Also read the thief-only list when this list is 'Any job'"><input id="hThief" type="checkbox" checked> + Thief</label>
             </div>
-            <div class="status" id="fStatus" role="status"></div>
-            <div class="list" id="fResults"></div>
+            <div class="row">
+              <button id="hGo" class="primary">Scan this list</button>
+              <button id="hAgain" title="Change the numbers above and press this: the saved scan is filtered again, nothing is requested from the site">Filter saved scan</button>
+            </div>
+            <progress id="hProg" value="0" max="1" class="hidden"></progress>
+            <div class="status" id="hStatus" role="status"></div>
+            <div class="list" id="hResults"></div>
           </section>
           <div class="status" id="alerts-box" role="status" style="white-space:pre-wrap"></div>
           <div class="list" id="list" role="list"></div>
@@ -614,54 +662,130 @@
       }
     });
 
-    // Filtered scan: walks this list, reads every item's listings for the chosen window, keeps the listings
-    // whose chosen stat is at least the minimum. A listing without that stat is counted, never guessed.
-    $("#fGo").addEventListener("click", async () => {
-      const windowSec = Number($("#fWin").value);
-      const stat = $("#fStat").value;
-      const min = Number($("#fMin").value) || 0;
-      const sort = $("#fSort").value;
-      const fs = (t, k) => { $("#fStatus").textContent = t; $("#fStatus").className = "status " + (k || ""); };
+    // ---- Hunt: scan every item of the list you are viewing, keep it all, find the cheapest with a stat ----
+    // Uses the same data the site's list and item pages use, one request at a time at least 100 ms apart (4 items in flight).
+    // Everything read is saved to the hub (listings with stats and listing time, item levels, base stats, ranges, icons),
+    // so every app can use it, and the numbers above can be changed and applied to the saved scan without scanning again.
+    let hunt = null; // { items: [{ id, name, lvl, sub, rows }], windowSec, scannedAt, params }
+    const hs = (t, k) => { $("#hStatus").textContent = t; $("#hStatus").className = "status " + (k || ""); };
+    const pageParams = () => {
+      const u = new URL(location.href);
+      const p = {};
+      for (const k of ["cat", "job", "sub", "crate"]) if (u.searchParams.get(k)) p[k] = u.searchParams.get(k);
+      return p;
+    };
+    const describe = (p) => [p.cat, p.sub, p.job && p.job !== "Any" ? p.job : "any job", p.crate].filter(Boolean).join(" · ");
+    $("#hList").textContent = location.pathname === "/items" ? describe(pageParams()) : "open an item list first";
+
+    function renderHunt() {
+      if (!hunt) { $("#hResults").innerHTML = ""; return; }
+      const stat = $("#hStat").value, min = Number($("#hMin").value) || 0, maxLvl = Number($("#hLvl").value);
+      const winMs = Number($("#hWin").value) * 1000, sort = $("#hSort").value;
+      const cutoff = Date.now() - winMs;
+      const hits = [];
+      let noStat = 0;
+      for (const it of hunt.items) {
+        if (Number.isFinite(it.lvl) && Number.isFinite(maxLvl) && maxLvl > 0 && it.lvl > maxLvl) continue;
+        for (const r of it.rows) {
+          if (r.listed_at && Date.parse(r.listed_at) < cutoff) continue;
+          const v = r.stats ? r.stats[stat] : undefined;
+          if (!Number.isFinite(v)) { noStat++; continue; }
+          if (v >= min) hits.push({ it, r, v });
+        }
+      }
+      if (sort === "price") hits.sort((a, b) => a.r.price - b.r.price);
+      if (sort === "stat") hits.sort((a, b) => b.v - a.v || a.r.price - b.r.price);
+      if (sort === "newest") hits.sort((a, b) => Date.parse(b.r.listed_at || 0) - Date.parse(a.r.listed_at || 0) || a.r.price - b.r.price);
+      const q = new URLSearchParams(hunt.params).toString();
+      $("#hResults").innerHTML = hits.length ? hits.slice(0, 100).map(({ it, r, v }) => `
+        <div class="item" role="listitem">
+          <span></span><span></span>
+          <div style="min-width:0"><div class="name">${esc(it.name)} <span class="meta">Lv ${it.lvl ?? "?"}</span></div>
+            <div class="meta"><b>${r.price.toLocaleString("en-US")}</b> · ${esc(stat)} +${v} · ${r.slots ?? "?"} slots left${r.listed_at ? " · listed " + esc(ago(r.listed_at)) : ""}${r.qty > 1 ? " · ×" + r.qty : ""}</div></div>
+          <a href="https://cozy.markets/items/${it.id}?${esc(q)}" style="color:var(--accent)">open</a>
+        </div>`).join("") : `<div class="empty">No listing with ${esc(stat)} ≥ +${min} in the last ${winMs / 60000} min. Lower the number or widen the time.</div>`;
+      const scannedWin = hunt.windowSec / 60;
+      hs(`${hits.length} match(es) · ${hunt.items.length} items scanned (last ${scannedWin} min, ${ago(hunt.scannedAt)})${noStat ? ` · ${noStat} listings do not show ${stat}` : ""}${winMs / 60000 > scannedWin ? " · widen the scan window to see older listings: scan again" : ""}`, hits.length ? "ok" : "warn");
+    }
+    $("#hAgain").addEventListener("click", () => {
+      if (!hunt) return hs("Nothing scanned yet: press Scan this list first.", "warn");
+      renderHunt();
+    });
+    for (const id of ["#hStat", "#hMin", "#hLvl", "#hWin", "#hSort"]) $(id).addEventListener("change", renderHunt);
+
+    $("#hGo").addEventListener("click", async () => {
+      const base = pageParams();
+      if (location.pathname !== "/items" || !base.cat) return hs("Open an item list first, for example cozy.markets/items?cat=Equip&sub=Earring.", "warn");
+      const windowSec = Number($("#hWin").value);
       setBusy(true);
+      $("#hProg").classList.remove("hidden");
       try {
-        const ids = await walkListPages((t) => fs(t));
-        const hits = [];
-        let noStat = 0, scanned = 0;
-        for (const x of ids) {
-          scanned++;
-          fs(`Scanning ${scanned}/${ids.length}: item ${x.id} (last ${windowSec / 60} min)`);
-          const rows = await captureListings(x.id, () => {}, windowSec);
-          for (const r of rows) {
-            const v = r.stats && Number.isFinite(r.stats[stat]) ? r.stats[stat] : null;
-            if (v === null) { noStat++; continue; }
-            if (v >= min) hits.push({ item_id: x.id, price: r.price, stat, value: v, slots: r.slots, listed_at: r.listed_at || null, stats: r.stats });
+        // 1) the list (also the thief-only list when this one is "Any job")
+        const lists = [base];
+        if ($("#hThief").checked && (!base.job || base.job === "Any")) lists.push({ ...base, job: "Thief" });
+        const found = new Map();
+        for (const p of lists) for (const row of await listItems(p, (t) => hs(t))) found.set(row.id, row);
+        const maxLvl = Number($("#hLvl").value);
+        const items = [...found.values()].filter((x) => !(Number.isFinite(x.lvl) && maxLvl > 0 && x.lvl > maxLvl));
+        const prog = $("#hProg"); prog.max = items.length; prog.value = 0;
+        hunt = { items: [], windowSec, scannedAt: new Date().toISOString(), params: base };
+
+        // 2) every item's listings for the window, 4 at a time (the gate keeps requests 100 ms apart)
+        let done = 0;
+        await pool(items, 4, async (row) => {
+          const rows = await captureListings(row.id, () => {}, windowSec);
+          hunt.items.push({ id: row.id, name: row.name, lvl: row.lvl, sub: row.sub, cat: row.cat, usual: row.fm, rows, list: row });
+          prog.value = ++done;
+          hs(`Scanning ${done}/${items.length}: ${row.name}`);
+        });
+
+        // 3) save everything to the hub: scans (all listings), price points (the list's usual prices), item data, icons
+        const stamp = new Date().toISOString();
+        const label = windowSec >= 86400 ? `${windowSec / 3600} hours` : windowSec >= 3600 ? `${windowSec / 3600} hour${windowSec === 3600 ? "" : "s"}` : `${windowSec / 60} min`;
+        let saved = "saved to the hub";
+        try {
+          await sendToHub("/api/ingest", {
+            format: "msclassic-market-v3", source: "cozy.markets", window: label, window_seconds: windowSec, captured_at: stamp, filter: { list: base, max_level: maxLvl || null },
+            items: hunt.items.map((h) => ({ item_id: h.id, item_name: h.name, category: null, site_category: h.cat, site_sub: h.sub, level: h.lvl, listings: h.rows })),
+          });
+          await sendToHub("/api/price-points", {
+            source: "cozy.markets", captured_at: stamp, context: { ...{ category: base.cat, sub: base.sub, job: base.job, crate: base.crate }, url: location.href, complete: true },
+            points: hunt.items.map((h) => ({ id: h.id, name: h.name, usual: h.list.fm ?? null, listed: h.list.count ?? null, sold: h.list.sold ?? null, trend: h.list.trend7 != null ? Math.round(h.list.trend7 * 1000) / 10 : null, last_seen: h.list.last_at ? ago(new Date(h.list.last_at * 1000).toISOString()) : null, icon: `https://cozy.markets/api/icons/${h.id}.png` })),
+          });
+          // item data (base stats, level, ranges, game id) once per item per week
+          const seen = await getKey("msc.detail.v1", {});
+          const need = hunt.items.filter((h) => !seen[h.id] || Date.now() - seen[h.id] > 7 * 86400000);
+          let n = 0;
+          await pool(need, 4, async (h) => {
+            hs(`Reading item data ${++n}/${need.length}: ${h.name}`);
+            try { const d = await itemDetail(h.id); await sendToHub("/api/item-detail", d); seen[h.id] = Date.now(); } catch { /* next scan retries */ }
+          });
+          await setKey("msc.detail.v1", seen);
+          // icons the hub does not have yet
+          const missing = new Set((await getHub("/api/icons/missing?limit=1000")).ids);
+          for (const h of hunt.items.filter((x) => missing.has(x.id))) {
+            try {
+              await gate();
+              const blob = await (await fetch(`/api/icons/${h.id}.png`, { credentials: "same-origin" })).blob();
+              const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
+              await sendToHub(`/api/icons/${h.id}`, { data_base64: b64, source_url: `https://cozy.markets/api/icons/${h.id}.png` });
+            } catch { /* icon is optional */ }
           }
-          await sleep(DELAY_MS);
+        } catch (hubErr) { saved = `hub not reachable, not saved (${hubErr.message})`; }
+        // the catalogue list in this panel learns the scanned items too
+        for (const h of hunt.items) {
+          const it = catalog.find((c) => c.id === h.id);
+          if (it) { it.last_scanned = stamp; it.listings = h.rows.length; it.lowest = h.rows.length ? Math.min(...h.rows.map((r) => r.price)) : null; it.usual = h.usual ?? it.usual; }
         }
-        // Names only for the items that matched (from their own item pages, never link text).
-        const names = new Map();
-        for (const id of [...new Set(hits.map((h) => h.item_id))]) {
-          try { names.set(id, (await fetchItemPage(id)).item_name); } catch { names.set(id, `Item ${id}`); }
-          await sleep(DELAY_MS);
-        }
-        for (const h of hits) h.item = names.get(h.item_id);
-        if (sort === "price") hits.sort((a, b) => a.price - b.price);
-        if (sort === "stat") hits.sort((a, b) => b.value - a.value || a.price - b.price);
-        if (sort === "newest") hits.sort((a, b) => Date.parse(b.listed_at || 0) - Date.parse(a.listed_at || 0) || a.price - b.price);
-        $("#fResults").innerHTML = hits.length ? hits.slice(0, 200).map((h) => `
-          <div class="item" role="listitem">
-            <span></span><span></span>
-            <div style="min-width:0"><div class="name">${esc(h.item)}</div>
-              <div class="meta">${h.price.toLocaleString("en-US")} · ${esc(stat)} +${h.value} · ${h.slots ?? "?"} slots${h.listed_at ? " · listed " + esc(ago(h.listed_at)) : ""}</div></div>
-            <a href="https://cozy.markets/items/${h.item_id}" style="color:var(--accent)">open</a>
-          </div>`).join("") : `<div class="empty">No listings matched. Try a lower minimum or a longer window.</div>`;
-        const payload = { format: "msclassic-market-v3", source: "cozy.markets", window: `filter: last ${windowSec / 60} min`, window_seconds: windowSec, captured_at: new Date().toISOString(), filter: { stat, min, sort, list_url: location.href }, items: [...new Set(hits.map((h) => h.item_id))].map((id) => ({ item_id: id, item_name: names.get(id), listings: hits.filter((h) => h.item_id === id).map((h) => ({ price: h.price, slots: h.slots, stats: h.stats, listed_at: h.listed_at })) })) };
-        let saved = "not saved";
-        try { await sendToHub("/api/ingest", payload); saved = "saved to the hub"; } catch { saved = "hub not reachable, not saved"; }
-        fs(`${hits.length} match(es) for ${stat} ≥ ${min} in the last ${windowSec / 60} min (${scanned} items). ${noStat} listings had no ${stat} value: ${noStat ? "the stat is missing in the data" : "none"}. ${saved}.`, hits.length ? "ok" : "warn");
+        await save(); render();
+        renderHunt();
+        $("#hStatus").textContent += ` · ${saved}`;
       } catch (err) {
-        fs(`Stopped: ${err.message}`, "bad");
-      } finally { setBusy(false); }
+        hs(`Stopped: ${err.message}`, "bad");
+      } finally {
+        $("#hProg").classList.add("hidden");
+        setBusy(false);
+      }
     });
 
     // meowdb item card: read the page you have open and send it to the hub (no fetching from meowdb).
