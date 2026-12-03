@@ -164,12 +164,12 @@
       sold: row.sold === true, confirmed: row.confirmed === true,
     };
   };
-  async function captureListings(id, onStatus) {
+  async function captureListings(id, onStatus, windowSeconds = WINDOW_SECONDS) {
     const rows = [];
     let page = 1, pages = 1;
     do {
       onStatus(`${id}: listings page ${page}${pages > 1 ? " of " + pages : ""}`);
-      const url = `/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${WINDOW_SECONDS}&show=listed&group=1`;
+      const url = `/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`;
       const resp = await fetch(url, { credentials: "same-origin" });
       if (!resp.ok) throw new Error(`item ${id}, page ${page}: HTTP ${resp.status}`);
       const json = await resp.json();
@@ -312,6 +312,35 @@
             <button id="none">Clear</button>
             <button id="staleSel" title="Select items not scanned in the last 24 hours">Select stale (24 h)</button>
           </div>
+          <section class="filter" aria-label="Filtered scan of this list">
+            <div class="row"><b>Filtered scan of this list</b></div>
+            <div class="row">
+              <select id="fWin" aria-label="Time window">
+                <option value="1800">Last 30 min</option>
+                <option value="3600" selected>Last 1 h</option>
+                <option value="86400">Last 24 h</option>
+              </select>
+              <select id="fStat" aria-label="Stat to check">
+                <option value="luk">LUK</option>
+                <option value="dex">DEX</option>
+                <option value="str">STR</option>
+                <option value="watk">W.ATT</option>
+                <option value="crit_dmg">Crit damage</option>
+                <option value="crit_rate">Crit rate</option>
+              </select>
+              <input id="fMin" type="number" min="0" step="1" value="1" aria-label="Minimum value">
+            </div>
+            <div class="row">
+              <select id="fSort" aria-label="Sort results">
+                <option value="price">Cheapest first</option>
+                <option value="stat">Highest stat first</option>
+                <option value="newest">Newest first</option>
+              </select>
+              <button id="fGo" class="primary">Scan with filter</button>
+            </div>
+            <div class="status" id="fStatus" role="status"></div>
+            <div class="list" id="fResults"></div>
+          </section>
           <div class="status" id="alerts-box" role="status" style="white-space:pre-wrap"></div>
           <div class="list" id="list" role="list"></div>
           <div class="row">
@@ -572,6 +601,56 @@
       } finally {
         setBusy(false);
       }
+    });
+
+    // Filtered scan: walks this list, reads every item's listings for the chosen window, keeps the listings
+    // whose chosen stat is at least the minimum. A listing without that stat is counted, never guessed.
+    $("#fGo").addEventListener("click", async () => {
+      const windowSec = Number($("#fWin").value);
+      const stat = $("#fStat").value;
+      const min = Number($("#fMin").value) || 0;
+      const sort = $("#fSort").value;
+      const fs = (t, k) => { $("#fStatus").textContent = t; $("#fStatus").className = "status " + (k || ""); };
+      setBusy(true);
+      try {
+        const ids = await walkListPages((t) => fs(t));
+        const hits = [];
+        let noStat = 0, scanned = 0;
+        for (const x of ids) {
+          scanned++;
+          fs(`Scanning ${scanned}/${ids.length}: item ${x.id} (last ${windowSec / 60} min)`);
+          const rows = await captureListings(x.id, () => {}, windowSec);
+          for (const r of rows) {
+            const v = r.stats && Number.isFinite(r.stats[stat]) ? r.stats[stat] : null;
+            if (v === null) { noStat++; continue; }
+            if (v >= min) hits.push({ item_id: x.id, price: r.price, stat, value: v, slots: r.slots, listed_at: r.listed_at || null, stats: r.stats });
+          }
+          await sleep(DELAY_MS);
+        }
+        // Names only for the items that matched (from their own item pages, never link text).
+        const names = new Map();
+        for (const id of [...new Set(hits.map((h) => h.item_id))]) {
+          try { names.set(id, (await fetchItemPage(id)).item_name); } catch { names.set(id, `Item ${id}`); }
+          await sleep(DELAY_MS);
+        }
+        for (const h of hits) h.item = names.get(h.item_id);
+        if (sort === "price") hits.sort((a, b) => a.price - b.price);
+        if (sort === "stat") hits.sort((a, b) => b.value - a.value || a.price - b.price);
+        if (sort === "newest") hits.sort((a, b) => Date.parse(b.listed_at || 0) - Date.parse(a.listed_at || 0) || a.price - b.price);
+        $("#fResults").innerHTML = hits.length ? hits.slice(0, 200).map((h) => `
+          <div class="item" role="listitem">
+            <span></span><span></span>
+            <div style="min-width:0"><div class="name">${esc(h.item)}</div>
+              <div class="meta">${h.price.toLocaleString("en-US")} · ${esc(stat)} +${h.value} · ${h.slots ?? "?"} slots${h.listed_at ? " · listed " + esc(ago(h.listed_at)) : ""}</div></div>
+            <a href="https://cozy.markets/items/${h.item_id}" style="color:var(--accent)">open</a>
+          </div>`).join("") : `<div class="empty">No listings matched. Try a lower minimum or a longer window.</div>`;
+        const payload = { format: "msclassic-market-v3", source: "cozy.markets", window: `filter: last ${windowSec / 60} min`, window_seconds: windowSec, captured_at: new Date().toISOString(), filter: { stat, min, sort, list_url: location.href }, items: [...new Set(hits.map((h) => h.item_id))].map((id) => ({ item_id: id, item_name: names.get(id), listings: hits.filter((h) => h.item_id === id).map((h) => ({ price: h.price, slots: h.slots, stats: h.stats, listed_at: h.listed_at })) })) };
+        let saved = "not saved";
+        try { await sendToHub("/api/ingest", payload); saved = "saved to the hub"; } catch { saved = "hub not reachable, not saved"; }
+        fs(`${hits.length} match(es) for ${stat} ≥ ${min} in the last ${windowSec / 60} min (${scanned} items). ${noStat} listings had no ${stat} value: ${noStat ? "the stat is missing in the data" : "none"}. ${saved}.`, hits.length ? "ok" : "warn");
+      } catch (err) {
+        fs(`Stopped: ${err.message}`, "bad");
+      } finally { setBusy(false); }
     });
 
     // meowdb item card: read the page you have open and send it to the hub (no fetching from meowdb).
