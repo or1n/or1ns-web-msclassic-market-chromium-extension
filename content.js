@@ -19,7 +19,7 @@
   }
   const HUB = "http://127.0.0.1:8770";
   const MAX_PAGES = 200;
-  const DELAY_MS = 100;
+  const DELAY_MS = 200;   // cozy.markets answered 429 at 100 ms with 4 parallel; 200 ms with 2 parallel and back-off on 429
   const WINDOW_SECONDS = 86400;
   const CATALOG_KEY = "msc.catalog.v2";
   const PREFS_KEY = "msc.prefs.v1";
@@ -164,17 +164,33 @@
   // ---- listings ----
   // One shared gate keeps every request to the site at least DELAY_MS apart, however many run at once.
   let nextSlot = 0;
+  let extraDelay = 0;
+  const rateLimit = { hits: 0, lastAt: null, waitedMs: 0 };
+  const noticeRate = (waitMs, url) => { rateLimit.hits++; rateLimit.lastAt = new Date().toISOString(); rateLimit.waitedMs += waitMs; try { banner(`MSClassic: the site asked us to slow down (429, #${rateLimit.hits}). Waiting ${Math.round(waitMs / 1000)} s, then continuing slower.`, { kind: "warn" }); } catch { /* banner not ready */ } try { sendToHub("/api/rate-limits", { host: location.hostname, path: String(url).split("?")[0], wait_ms: waitMs, at: rateLimit.lastAt }); } catch { /* hub off */ } };          // grows after a 429 (too many requests), shrinks again while all is well
   async function gate() {
     const now = Date.now();
     const wait = Math.max(0, nextSlot - now);
-    nextSlot = Math.max(now, nextSlot) + DELAY_MS;
+    nextSlot = Math.max(now, nextSlot) + DELAY_MS + extraDelay;
     if (wait) await sleep(wait);
   }
-  async function getJson(url) {
-    await gate();
-    const resp = await fetch(url, { credentials: "same-origin" });
-    if (!resp.ok) throw new Error(`${url.split("?")[0]}: HTTP ${resp.status}`);
-    return resp.json();
+  // A polite GET: honours Retry-After on 429/503, backs off exponentially, and slows every later request down a little.
+  async function getJson(url, tries = 6) {
+    let backoff = 2000;
+    for (let attempt = 1; ; attempt++) {
+      await gate();
+      const resp = await fetch(url, { credentials: "same-origin" });
+      if (resp.ok) { extraDelay = Math.max(0, extraDelay - 5); return resp.json(); }
+      if ((resp.status === 429 || resp.status === 503) && attempt < tries) {
+        const ra = Number(resp.headers.get("retry-after"));
+        const wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : backoff;
+        extraDelay = Math.min(1500, extraDelay + 150);
+        noticeRate(wait, url);
+        backoff = Math.min(backoff * 2, 60000);
+        await sleep(wait + Math.random() * 500);
+        continue;
+      }
+      throw new Error(`${url.split("?")[0]}: HTTP ${resp.status}`);
+    }
   }
 
   // One listing as the site's API gives it: price each (unit_price), when it was listed (at), every stat shown.
@@ -921,14 +937,17 @@
         const windowSec = Number(p.window_seconds) || WINDOW_SECONDS;
         const items = [];
         let n = 0;
-        await pool(ids, 4, async (id) => {
-          const page = await fetchItemPage(id);
-          const rows = await captureListings(id, () => {}, windowSec);
-          items.push({ ...page, listings_window: "scan", captured_listings: rows.length, listings: rows });
-          progress(`scanned ${++n} of ${ids.length}: ${page.item_name}`);
+        const failed = [];
+        await pool(ids, 2, async (id) => {
+          try {
+            const page = await fetchItemPage(id);
+            const rows = await captureListings(id, () => {}, windowSec);
+            items.push({ ...page, listings_window: "scan", captured_listings: rows.length, listings: rows });
+            progress(`scanned ${++n} of ${ids.length}: ${page.item_name}`);
+          } catch (err) { failed.push(id); progress(`skipped item ${id} (${err.message}); ${++n} of ${ids.length}`); }
         });
         await sendToHub("/api/ingest", { format: "msclassic-market-v3", source: "cozy.markets", window: windowSec >= 86400 ? "24 hours" : `${windowSec / 60} min`, window_seconds: windowSec, captured_at: new Date().toISOString(), items });
-        result = { count: items.length, listings: items.reduce((a, b) => a + b.listings.length, 0) };
+        result = { rate_limited: rateLimit.hits, count: items.length, listings: items.reduce((a, b) => a + b.listings.length, 0), skipped: typeof failed !== "undefined" ? failed : [] };
       } else if (job.kind === "equip-db") {
         // Every equipment item up to a level, per sub category (Claw, Hat, ...): prices, base stats with ranges, icons.
         const subs = p.subs && p.subs.length ? p.subs : ["Claw", "Gloves", "Cape", "Earring", "Hat", "Top", "Bottom", "Overall", "Shoes"];
