@@ -202,6 +202,7 @@
       listed_at: Number.isFinite(row.at) ? new Date(row.at * 1000).toISOString() : null,
       vs_fm: Number.isFinite(row.vs_fm) ? row.vs_fm : null,
       channel: row.channel ?? null, room: row.fm_room ?? null,
+      shop: row.shop ?? null, shop_title: row.shop_title ?? null, map_name: row.map_name ?? row.map ?? null, was: Number.isFinite(row.was) ? row.was : null,
       stats: Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v === "number" && Number.isFinite(v))),
       watk: Number.isFinite(s.watk) ? s.watk : null,
       slots: Number.isFinite(s.slots) ? s.slots : null,
