@@ -273,6 +273,17 @@
     const prefs = await getKey(PREFS_KEY, { theme: "auto", scale: 1, sort: "name", filter: "All", favsOnly: false });
     const selected = new Set();
 
+    // The hub is the shared database: pull items it already knows, so the list is the same everywhere.
+    let hubOn = false;
+    try {
+      const r = await getHub("/api/items?limit=1000");
+      hubOn = true;
+      for (const h of r.items) {
+        if (!catalog.some((c) => c.id === h.id)) catalog.push(newItem({ id: h.id, name: h.name, category: h.category, favorite: !!h.favorite, last_scanned: h.last_scanned, lowest: h.lowest, listings: h.listings }));
+      }
+      await setKey(CATALOG_KEY, catalog);
+    } catch { /* hub off: the local list is used */ }
+
     const host = document.createElement("div");
     host.id = "msc-panel-host";
     const root = host.attachShadow({ mode: "open" });
@@ -359,7 +370,7 @@
     document.documentElement.appendChild(host);
     const $ = (sel) => root.querySelector(sel);
     const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; };
-    $("#ver").textContent = `v${chrome.runtime.getManifest().version}`;
+    $("#ver").textContent = `v${chrome.runtime.getManifest().version} · hub ${hubOn ? "on" : "off"}`;
     $("#scale").value = String(prefs.scale);
 
     const save = async () => {
