@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "MSClassic Planner Export",
+  "version": "0.2.0",
+  "description": "Keep a list of cozy.markets item IDs, favourites included, and export the last 24 hours of listings for each selected item. Runs only when you press Scan.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://cozy.markets/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://cozy.markets/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
