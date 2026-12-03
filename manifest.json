@@ -4,7 +4,7 @@
   "version": "0.2.0",
   "description": "Keep a list of cozy.markets item IDs, favourites included, and export the last 24 hours of listings for each selected item. Runs only when you press Scan.",
   "permissions": ["storage"],
-  "host_permissions": ["https://cozy.markets/*"],
+  "host_permissions": ["https://cozy.markets/*", "http://127.0.0.1:8770/*"],
   "content_scripts": [
     {
       "matches": ["https://cozy.markets/*"],
