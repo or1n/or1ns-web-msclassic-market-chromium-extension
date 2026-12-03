@@ -929,6 +929,36 @@
         });
         await sendToHub("/api/ingest", { format: "msclassic-market-v3", source: "cozy.markets", window: windowSec >= 86400 ? "24 hours" : `${windowSec / 60} min`, window_seconds: windowSec, captured_at: new Date().toISOString(), items });
         result = { count: items.length, listings: items.reduce((a, b) => a + b.listings.length, 0) };
+      } else if (job.kind === "equip-db") {
+        // Every equipment item up to a level, per sub category (Claw, Hat, ...): prices, base stats with ranges, icons.
+        const subs = p.subs && p.subs.length ? p.subs : ["Claw", "Gloves", "Cape", "Earring", "Hat", "Top", "Bottom", "Overall", "Shoes"];
+        const jobs = p.jobs && p.jobs.length ? p.jobs : ["Thief", "Any"];
+        const maxLevel = Number(p.max_level) || 60;
+        const found = new Map();
+        for (const sub of subs) for (const j of jobs) {
+          progress(`list ${sub} / ${j}`);
+          const rows = (await listItems({ cat: "Equip", job: j, sub, sort: "level" })).filter((r) => r.lvl == null || r.lvl <= maxLevel);
+          const stamp = new Date().toISOString();
+          await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: stamp, job_id: job.id, context: { category: "Equip", sub, job: j, url: p.url ?? null, complete: true }, points: rows.map((r) => toPoint(r)) });
+          for (const r of rows) found.set(r.id, r);
+        }
+        const ids = [...found.keys()];
+        let n = 0;
+        await pool(ids, 4, async (id) => {
+          try { await sendToHub("/api/item-detail", await itemDetail(id)); } catch { /* next run retries */ }
+          progress(`details ${++n} of ${ids.length}`);
+        });
+        try {
+          const missing = new Set((await getHub("/api/icons/missing?limit=2000")).ids);
+          for (const id of ids.filter((i) => missing.has(i))) {
+            try {
+              const blob = await (await fetch(`/api/icons/${id}.png`, { credentials: "same-origin" })).blob();
+              const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
+              await sendToHub(`/api/icons/${id}`, { data_base64: b64, source_url: `https://cozy.markets/api/icons/${id}.png` });
+            } catch { /* icon is optional */ }
+          }
+        } catch { /* icons optional */ }
+        result = { count: ids.length, subs, jobs, max_level: maxLevel };
       } else {
         throw new Error(`this extension does not know the job "${job.kind}"`);
       }
