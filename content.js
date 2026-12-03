@@ -8,6 +8,15 @@
 //    and "Capture page" saves the page HTML, scripts, styles and that log to the hub for later reading.
 // Shop names and usernames are NOT exported.
 (() => {
+  // On the local apps (127.0.0.1 / localhost) the extension only marks the page, so an app can tell it is installed.
+  if (location.hostname === "127.0.0.1" || location.hostname === "localhost") {
+    const version = chrome.runtime.getManifest().version;
+    document.documentElement.dataset.mscExtension = version;
+    window.addEventListener("message", (e) => {
+      if (e.source === window && e.data && e.data.type === "msc:ping") window.postMessage({ type: "msc:pong", version }, "*");
+    });
+    return;
+  }
   const HUB = "http://127.0.0.1:8770";
   const MAX_PAGES = 200;
   const DELAY_MS = 100;
@@ -201,17 +210,21 @@
   // Each row: id, name, lvl (level), fm (usual price), low, median, count (listed), sold, last_at, trend7, sub, job, cat.
   async function listItems(params, onStatus = () => {}) {
     const out = new Map();
+    let classes = null;
     let page = 1, pages = 1;
     do {
       const q = new URLSearchParams(params);
       q.set("page", String(page)); q.set("size", "100");
       const json = await getJson(`/api/items?${q}`);
+      classes = classes || json.classes || null;
       for (const r of json.rows || []) out.set(r.id, r);
       pages = Math.min(json.pages || 1, 60);
       onStatus(`List page ${page} of ${pages}: ${out.size} items`);
       page++;
     } while (page <= pages);
-    return [...out.values()];
+    const arr = [...out.values()];
+    arr.classes = classes;
+    return arr;
   }
 
   // Base stats, level, stat ranges and the game's item id for one item (the site's item data).
@@ -823,6 +836,167 @@
     render();
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initPanel);
-  else initPanel();
+  // ================= Jobs, passive reading and the app bridge =================
+  const describe = (p) => [p.cat, p.sub, p.job && p.job !== "Any" ? p.job : "any job", p.crate].filter(Boolean).join(" · ");
+  const parseMesos = (t) => {
+    const s = String(t || "").replace(/[~,\s]/g, "");
+    const m = /^([\d.]+)([kKmMbB]?)$/.exec(s);
+    if (!m) return null;
+    return Math.round(parseFloat(m[1]) * ({ "": 1, k: 1e3, m: 1e6, b: 1e9 })[m[2].toLowerCase()]);
+  };
+  const parseCount = (t) => { const n = Number(String(t || "").replace(/[^\d]/g, "")); return String(t || "").match(/\d/) ? n : null; };
+  const parsePct = (t) => {
+    const m = /([▲▼+\-−–])?\s*(\d+(?:\.\d+)?)\s*%/.exec(String(t || ""));
+    if (!m) return null;
+    return (/[▼\-−–]/.test(m[1] || "") ? -1 : 1) * parseFloat(m[2]);
+  };
+
+  // What the list page shows right now (table rows): the item id comes from the row's icon. No request is made.
+  function readListRows() {
+    const tbl = document.querySelector("table");
+    if (!tbl) return [];
+    const heads = [...tbl.querySelectorAll("thead th")].map((th) => th.textContent.replace(/[◆▲▼]/g, "").trim().toLowerCase());
+    const col = (name) => heads.findIndex((h) => h.startsWith(name));
+    const iU = col("usual"), iL = col("listed"), iS = col("sold"), iT = col("trend"), iSeen = col("last seen");
+    const out = [];
+    for (const tr of tbl.querySelectorAll("tbody tr")) {
+      const img = tr.querySelector('img[src*="/api/icons/"]');
+      const id = img ? Number((/\/api\/icons\/(\d+)\./.exec(img.src) || [])[1]) : null;
+      if (!id) continue;
+      const c = [...tr.children];
+      out.push({ id, name: clean(c[0] && c[0].textContent), usual: parseMesos(c[iU] && c[iU].textContent), listed: parseCount(c[iL] && c[iL].textContent), sold: parseCount(c[iS] && c[iS].textContent), trend: parsePct(c[iT] && c[iT].textContent), last_seen: clean(c[iSeen] && c[iSeen].textContent) || null, icon: `https://cozy.markets/api/icons/${id}.png` });
+    }
+    return out;
+  }
+  const listParams = (url = location.href) => {
+    const u = new URL(url);
+    const p = {};
+    for (const k of ["cat", "job", "sub", "crate"]) if (u.searchParams.get(k)) p[k] = u.searchParams.get(k);
+    return p;
+  };
+  const toPoint = (r, crate) => ({ id: r.id, name: r.name, usual: r.fm ?? null, listed: r.count ?? null, sold: r.sold ?? null, trend: r.trend7 != null ? Math.round(r.trend7 * 1000) / 10 : null, last_seen: r.last_at ? ago(new Date(r.last_at * 1000).toISOString()) : null, icon: `https://cozy.markets/api/icons/${r.id}.png`, crate: crate ?? null });
+
+  // A small banner on top of the site page while a job runs or when something was saved.
+  let bannerHost = null;
+  function banner(text, { kind = "info", actions = [] } = {}) {
+    if (!bannerHost) {
+      bannerHost = document.createElement("div");
+      bannerHost.id = "msc-banner-host";
+      bannerHost.attachShadow({ mode: "open" });
+      document.documentElement.appendChild(bannerHost);
+    }
+    const colors = { info: "#2e5fa8", ok: "#1f7a4a", bad: "#a83232" };
+    bannerHost.shadowRoot.innerHTML = `<div style="position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:2147483646;max-width:min(560px,94vw);background:${colors[kind] || colors.info};color:#fff;font:13px/1.4 system-ui,sans-serif;padding:8px 14px;border-radius:10px;box-shadow:0 6px 24px #0007;display:flex;gap:10px;align-items:center">
+      <span>${esc(text)}</span>${actions.map((a, i) => `<button data-a="${i}" style="font:inherit;background:#fff3;color:#fff;border:1px solid #fff6;border-radius:8px;padding:2px 10px;cursor:pointer">${esc(a.label)}</button>`).join("")}</div>`;
+    bannerHost.shadowRoot.querySelectorAll("button[data-a]").forEach((b) => b.addEventListener("click", () => actions[Number(b.dataset.a)].run()));
+  }
+  const hideBanner = () => { if (bannerHost) bannerHost.shadowRoot.innerHTML = ""; };
+
+  async function postJob(id, body) { try { await sendToHub(`/api/jobs/${id}`, body); } catch { /* hub off: the page still works */ } }
+
+  async function runJob(job) {
+    const p = job.params || {};
+    const progress = (t) => { banner(`MSClassic: ${t}`); postJob(job.id, { progress: t }); };
+    await postJob(job.id, { status: "running", progress: "started" });
+    try {
+      let result;
+      if (job.kind === "list-prices") {
+        const params = listParams(p.url);
+        if (!params.cat) throw new Error("the list address has no category (cat=...)");
+        progress(`reading the list (${describe(params)})`);
+        const rows = await listItems(params, (t) => progress(t));
+        const tag = new Map();
+        if (p.crates && rows.classes && rows.classes.crates) {
+          // one list per crate tells which crate each item belongs to
+          for (const c of rows.classes.crates) {
+            progress(`crate ${c.name}`);
+            for (const r of await listItems({ ...params, crate: c.key })) tag.set(r.id, c.key);
+          }
+        }
+        const stamp = new Date().toISOString();
+        await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: stamp, job_id: job.id, context: { category: params.cat, sub: params.sub ?? null, job: params.job ?? null, crate: params.crate ?? null, url: p.url, complete: true }, points: rows.map((r) => toPoint(r, tag.get(r.id) ?? params.crate)) });
+        result = { count: rows.length, category: params.cat, crate: params.crate ?? null, captured_at: stamp };
+      } else if (job.kind === "items-scan") {
+        const ids = (p.ids || []).map(Number).filter(Boolean);
+        const windowSec = Number(p.window_seconds) || WINDOW_SECONDS;
+        const items = [];
+        let n = 0;
+        await pool(ids, 4, async (id) => {
+          const page = await fetchItemPage(id);
+          const rows = await captureListings(id, () => {}, windowSec);
+          items.push({ ...page, listings_window: "scan", captured_listings: rows.length, listings: rows });
+          progress(`scanned ${++n} of ${ids.length}: ${page.item_name}`);
+        });
+        await sendToHub("/api/ingest", { format: "msclassic-market-v3", source: "cozy.markets", window: windowSec >= 86400 ? "24 hours" : `${windowSec / 60} min`, window_seconds: windowSec, captured_at: new Date().toISOString(), items });
+        result = { count: items.length, listings: items.reduce((a, b) => a + b.listings.length, 0) };
+      } else {
+        throw new Error(`this extension does not know the job "${job.kind}"`);
+      }
+      await postJob(job.id, { status: "done", progress: "done", result });
+      const back = job.return_url;
+      let cancelled = false;
+      const go = () => { if (!cancelled && back) location.href = back; };
+      banner(`MSClassic: saved ${result.count} items to the hub.${back ? " Going back to your app…" : ""}`, { kind: "ok", actions: back ? [{ label: "Stay here", run: () => { cancelled = true; banner(`MSClassic: saved ${result.count} items to the hub.`, { kind: "ok" }); } }, { label: "Back now", run: go }] : [] });
+      if (back) setTimeout(go, 3500);
+    } catch (err) {
+      await postJob(job.id, { status: "failed", progress: "failed", result: { error: err.message } });
+      banner(`MSClassic: the job stopped (${err.message})`, { kind: "bad" });
+    }
+  }
+
+  // A page opened by an app carries #msc-job=<id>; run that job once.
+  async function runJobFromHash() {
+    const m = /msc-job=([0-9a-f]{10})/.exec(location.hash) || /msc-job=([0-9a-f]{10})/.exec(sessionStorage.getItem("msc.job") || "");
+    if (!m) return;
+    try { sessionStorage.setItem("msc.job", `msc-job=${m[1]}`); } catch { /* storage blocked */ }
+    let job;
+    try { job = (await getHub(`/api/jobs/${m[1]}`)).job; } catch { return; }
+    if (!job || job.status !== "pending") return;
+    // wait for the page's own script to settle, then run (the site is a single-page app)
+    await sleep(800);
+    runJob(job);
+  }
+
+  // Passive reading: what a list page shows is saved to the hub as you browse it (no extra requests).
+  let lastSig = "";
+  let passiveTimer = null;
+  async function passiveSave() {
+    if (!/cozy\.markets$/.test(location.hostname) || location.pathname !== "/items") return;
+    if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
+    const rows = readListRows();
+    const sig = location.search + "|" + rows.map((r) => `${r.id}:${r.usual}`).join(",");
+    if (!rows.length || sig === lastSig) return;
+    lastSig = sig;
+    const p = listParams();
+    try {
+      await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: new Date().toISOString(), context: { category: p.cat ?? null, sub: p.sub ?? null, job: p.job ?? null, crate: p.crate ?? null, url: location.href, complete: false }, points: rows });
+    } catch { /* hub off */ }
+  }
+  function startPassive() {
+    const kick = () => { clearTimeout(passiveTimer); passiveTimer = setTimeout(passiveSave, 1800); };
+    new MutationObserver(kick).observe(document.documentElement, { childList: true, subtree: true });
+    kick();
+  }
+
+  // meowdb item pages you open: the card is saved to the hub (stats, requirements, icon).
+  async function autoCard() {
+    if (!/meowdb\.com$/.test(location.hostname) || !/\/item-db\/\d+/.test(location.pathname)) return;
+    if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
+    await sleep(1800);
+    try {
+      const res = await sendToHub("/api/meowdb/card", { html: "<!doctype html>\n" + document.documentElement.outerHTML, url: location.href });
+      banner(`MSClassic: saved item card ${res.name || res.item_id} to the hub.`, { kind: "ok" });
+      setTimeout(hideBanner, 2500);
+    } catch { /* hub off */ }
+  }
+
+  function startSiteFeatures() {
+    runJobFromHash();
+    startPassive();
+    autoCard();
+  }
+
+  const startAll = () => { startSiteFeatures(); initPanel(); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startAll);
+  else startAll();
 })();
