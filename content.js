@@ -327,6 +327,8 @@
     } while (page <= pages);
     const arr = [...out.values()];
     arr.classes = classes;
+    // remember where every item sits in the game (category, sub category, class, level) for the hub's item database
+    try { await sendToHub("/api/item-places", { rows: arr.map((r) => ({ id: r.id, cat: r.cat ?? null, sub: r.sub ?? null, job: r.job ?? null, lvl: Number.isFinite(r.lvl) ? r.lvl : null })) }); } catch { /* hub off */ }
     return arr;
   }
 
@@ -635,6 +637,7 @@
               <button id="gaps" title="What data is still missing for your items">Data gaps</button>
               <button id="card" title="On a meowdb item page: save its item card (stats, requirements) for the planner">Read item card (meowdb)</button>
               <button id="capture" title="Save this page and what the site calls, for learning">Capture this page</button>
+              <button id="places" title="Read the site's category lists once so the hub knows every item's category and sub category">Save item categories</button>
             </div>
             <div class="status" id="alerts-box" role="status"></div>
           </details>
@@ -1211,6 +1214,11 @@
       } catch (err) {
         status(`Could not save the card (${err.message}). Start the hub first.`, "bad");
       } finally { setBusy(false); }
+    });
+    $("#places").addEventListener("click", async () => {
+      setBusy(true);
+      try { for (const cat of ["Equip", "Use", "Setup", "Etc", "Cash"]) { status(`Categories: ${cat}`); await listItems({ cat }, (t) => status(`${cat}: ${t}`)); } status("Item categories saved to the hub.", "ok"); }
+      catch (err) { status(`Stopped: ${err.message}`, "bad"); } finally { setBusy(false); }
     });
     $("#alerts").addEventListener("click", async () => {
       try {
