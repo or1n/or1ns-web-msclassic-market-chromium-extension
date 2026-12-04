@@ -31,3 +31,17 @@ function schedule() {
 chrome.runtime.onInstalled.addListener(() => { schedule(); checkBuild(); });
 chrome.runtime.onStartup.addListener(() => { schedule(); checkBuild(); });
 chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === "build-check") checkBuild(); });
+
+// The pages (cozy.markets and others) talk to the local hub THROUGH this worker: Chrome can block a public https page from
+// calling 127.0.0.1 directly (local network access), but the extension itself is allowed.
+chrome.runtime.onMessage.addListener((msg, sender, send) => {
+  if (!msg || msg.type !== "msc-hub" || typeof msg.path !== "string" || !msg.path.startsWith("/api/")) return;
+  (async () => {
+    try {
+      const r = await fetch(HUB + msg.path, { method: msg.method || "GET", headers: { "Content-Type": "application/json" }, body: msg.body !== undefined ? JSON.stringify(msg.body) : undefined, cache: "no-store" });
+      let json = null; try { json = await r.json(); } catch { /* no body */ }
+      send({ ok: r.ok, status: r.status, json });
+    } catch (e) { send({ ok: false, status: 0, error: String(e) }); }
+  })();
+  return true;
+});
