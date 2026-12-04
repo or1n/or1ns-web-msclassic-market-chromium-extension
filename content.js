@@ -1516,10 +1516,33 @@
     } catch { /* hub off */ }
   }
 
+  // Browsing is learning: every page you open on these sites is saved to the hub once every 12 hours (HTML and visible text only, nothing is requested
+  // from the site; scripts and styles are saved by the "Capture this page" button). Pages that change by address (the site's own navigation) are followed.
+  const AUTO_KEY = "msc.autocapture.v1", AUTO_EVERY = 12 * 3600e3;
+  function startAutoCapture() {
+    if (!["cozy.markets", "meso.watch", "meowdb.com"].includes(location.hostname)) return;
+    let last = "", stableSince = 0;
+    setInterval(async () => {
+      const here = location.origin + location.pathname + location.search;
+      if (here !== last) { last = here; stableSince = Date.now(); return; }
+      if (!stableSince || Date.now() - stableSince < 4000 || document.readyState !== "complete" || !document.body || document.body.innerText.length < 400) return;
+      stableSince = 0;                                                      // once per address change
+      try {
+        const seen = await getKey(AUTO_KEY, {});
+        if (seen[here] && Date.now() - seen[here] < AUTO_EVERY) return;
+        seen[here] = Date.now();
+        for (const k of Object.keys(seen)) if (Date.now() - seen[k] > 7 * 864e5) delete seen[k];
+        await setKey(AUTO_KEY, seen);
+        await sendToHub("/api/research/capture", { site: location.hostname, url: location.href, title: document.title, reason: "auto", html: "<!doctype html>" + String.fromCharCode(10) + document.documentElement.outerHTML, net: [], resources: [], sources: [], text: document.body.innerText });
+      } catch { /* the hub is off: nothing is lost, the page is captured next visit */ }
+    }, 1500);
+  }
+
   function startSiteFeatures() {
     runJobFromHash();
     startPassive();
     autoCard();
+    startAutoCapture();
   }
 
   const startAll = () => { startSiteFeatures(); initPanel(); };
