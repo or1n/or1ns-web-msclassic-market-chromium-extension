@@ -1612,10 +1612,11 @@
       if (!force && was && was.h === hash) { statusBar.idle(`Already captured ${agoText(was.t)}: nothing changed since`, "ok"); statusBar.log(`Already captured ${agoText(was.t)}, same content: nothing to save`); return; }
       if (was) step(was.h === hash ? "Captured before, saving a fresh copy" : `Content changed since ${agoText(was.t)}: saving the new version`, 40);
       // the page's own scripts and styles (read from the browser's cache)
-      const urls = [...new Set([...document.scripts].map((s) => s.src).filter(Boolean).concat([...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href)))].filter((u) => u.startsWith(location.origin));
+      // the page's own scripts and styles, and every one the page loaded later (lazy chunks, found in the browser's resource list)
+      const urls = [...new Set([...document.scripts].map((s) => s.src).filter(Boolean).concat([...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href)).concat(performance.getEntriesByType("resource").filter((r) => /\.(js|css)(\?|$)/.test(r.name)).map((r) => r.name)))].filter((u) => u.startsWith(location.origin));
       const sources = [];
-      for (let i = 0; i < Math.min(urls.length, 60); i++) {
-        const u = urls[i]; step(`Reading ${u.split("?")[0].endsWith(".css") ? "stylesheet" : "script"} ${i + 1} of ${Math.min(urls.length, 60)}: ${u.split("/").pop().slice(0, 40)}`, 40 + 30 * ((i + 1) / Math.min(urls.length, 60)));
+      for (let i = 0; i < Math.min(urls.length, 120); i++) {
+        const u = urls[i]; step(`Reading ${u.split("?")[0].endsWith(".css") ? "stylesheet" : "script"} ${i + 1} of ${Math.min(urls.length, 120)}: ${u.split("/").pop().slice(0, 40)}`, 40 + 30 * ((i + 1) / Math.min(urls.length, 120)));
         try { const r = await fetch(u, { credentials: "same-origin" }); if (!r.ok) continue; const t = await r.text(); if (t.length < 4e6) sources.push({ url: u, kind: u.split("?")[0].endsWith(".css") ? "style" : "script", text: t }); } catch { /* cross-origin or gone */ }
       }
       step(`Read ${sources.length} script and style files`, 72);
