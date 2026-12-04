@@ -7,7 +7,7 @@ Part of [or1n's web hub](https://github.com/or1n/or1ns-web-hub) · repo `or1ns-w
 ## What it does
 
 - Items and Hunt tabs: scan listings, presets, multi-stat hunt, history capture (sales and market snapshots).
-- Automatic capture: every page you open on those sites is saved once every 12 hours; the "Capture this page" button also saves scripts and styles.
+- Automatic capture: every page you open is saved when it opens and again whenever its content changes (a status banner at the top shows each step); "Capture + expand all" opens every collapsed part first, "Walk links" captures a whole section.
 - Reads meowdb item cards and the site's category lists into the hub.
 
 ## Run
@@ -23,11 +23,14 @@ Manifest V3, plain JavaScript.
 | Repo | Relation |
 | --- | --- |
 | [or1ns-web-hub](https://github.com/or1n/or1ns-web-hub) | umbrella: links every repo as a submodule |
-| [or1ns-web-hub-msclassic-hub](https://github.com/or1n/or1ns-web-hub-msclassic-hub) | used by this repo |
+| [or1ns-web-hub-msclassic-wiki](https://github.com/or1n/or1ns-web-hub-msclassic-wiki) | used by this repo |
+
+## Thanks and credits
+Open source. This project takes no credit for any dataset: it only gathers what players can already see, to help players and to learn. Thanks to [cozy.markets](https://cozy.markets/), [meso.watch](https://meso.watch/), [meowdb](https://meowdb.com/msclassic), [msclassicfashion.com](https://msclassicfashion.com/), [maplestory.io](https://maplestory.io/), [kerning.gg](https://kerning.gg/), [henesys.gg](https://henesys.gg/) and [OSMLib](https://osmlib.com/), and to Nexon for MapleStory.
 
 ## Data and privacy
 
-This repo holds methods (code, algorithms, parsers, tests) and game data. Personal data (saved profiles, holdings, databases, raw captures of other sites) stays on the PC and is never committed.
+This repo holds methods (code, algorithms, parsers, tests). Personal data (saved profiles, holdings, databases, raw captures of other sites) stays on the PC and is never committed.
 
 ## Saving changes
 
