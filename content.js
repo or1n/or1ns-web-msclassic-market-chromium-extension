@@ -1566,21 +1566,25 @@
   })();
 
   // ---- expand everything on the page and read every tab ----
+  // Only the page's own content is opened: never the site header, the side menu (jump to a game, music, coffee, log in), footers or pop-up menus.
+  const PAGE_PARTS = () => document.querySelector("main") || document.querySelector("article") || document.body;
+  const IS_CHROME = (el) => !!el.closest('header, nav, aside, footer, [role="navigation"], [role="menu"], [role="dialog"], [data-slot*="sidebar"], [class*="sidebar"], [id^="msc-"], [id^="msclassic-"]') || /^(menu|dialog)$/.test(el.getAttribute("aria-haspopup") || "");
+  const inPage = (list) => [...list].filter((el) => PAGE_PARTS().contains(el) && !IS_CHROME(el));
   async function expandAll(onStep) {
     let opened = 0;
     for (let round = 0; round < 4; round++) {
       let n = 0;
-      for (const d of document.querySelectorAll("details:not([open])")) { d.open = true; n++; }
-      for (const b of [...document.querySelectorAll('[aria-expanded="false"]:not(#msc-status *)')].slice(0, 120)) { try { b.click(); n++; } catch { /* not clickable */ } }
-      for (const b of [...document.querySelectorAll("button,a[role=button],[role=button]")].filter((x) => /^(show|load|view|see)\s+(more|all)\b|^expand( all)?$|^more$/i.test((x.textContent || "").trim()) && !x.closest("#msc-status")).slice(0, 25)) { try { b.click(); n++; } catch { /* skip */ } }
+      for (const d of inPage(document.querySelectorAll("details:not([open])"))) { d.open = true; n++; }
+      for (const b of inPage(document.querySelectorAll('[aria-expanded="false"]')).slice(0, 120)) { try { b.click(); n++; } catch { /* not clickable */ } }
+      for (const b of inPage(document.querySelectorAll("button,a[role=button],[role=button]")).filter((x) => /^(show|load|view|see)\s+(more|all)\b|^expand( all)?$|^more$/i.test((x.textContent || "").trim())).slice(0, 25)) { try { b.click(); n++; } catch { /* skip */ } }
       opened += n; onStep(`Expanded ${opened} collapsed part(s) (round ${round + 1})`);
       if (!n) break; await sleep(500);
     }
     // every tab: click it and keep what it shows
-    const tabs = [...document.querySelectorAll('[role="tab"]:not(#msc-status *)')].slice(0, 30), seen = [];
+    const tabs = inPage(document.querySelectorAll('[role="tab"]')).slice(0, 30), seen = [];
     for (let i = 0; i < tabs.length; i++) { try { tabs[i].click(); await sleep(350); seen.push("## Tab: " + (tabs[i].textContent || "").trim() + NL + (document.querySelector("main") || document.body).innerText); onStep(`Read tab ${i + 1} of ${tabs.length}: ${(tabs[i].textContent || "").trim().slice(0, 30)}`); } catch { /* skip */ } }
     // every choice of a drop-down (e.g. the beauty periods): open it, pick each option, read the page and its tabs
-    for (const trig of [...document.querySelectorAll('[role="combobox"], [data-slot="select-trigger"]')].filter((x) => !x.closest("#msc-status")).slice(0, 4)) {
+    for (const trig of inPage(document.querySelectorAll('[role="combobox"], [data-slot="select-trigger"]')).slice(0, 4)) {
       try {
         trig.click(); await sleep(350);
         const n = document.querySelectorAll('[role="option"]').length;
@@ -1590,7 +1594,7 @@
           const label = (opt.innerText || "").replace(/\s+/g, " ").trim();
           opt.click(); await sleep(600);
           let txt = "## Choice: " + label + NL + (document.querySelector("main") || document.body).innerText;
-          for (const tb of [...document.querySelectorAll('button')].filter((b) => /^(Hair|Face)$/.test((b.textContent || "").trim()))) { tb.click(); await sleep(250); txt += NL + (document.querySelector("main") || document.body).innerText; }
+          for (const tb of inPage(document.querySelectorAll('button')).filter((b) => /^(Hair|Face)$/.test((b.textContent || "").trim()))) { tb.click(); await sleep(250); txt += NL + (document.querySelector("main") || document.body).innerText; }
           seen.push(txt); onStep(`Read choice ${i + 1} of ${n}: ${label.slice(0, 40)}`);
           if (i < n - 1) { trig.click(); await sleep(350); }
         }
