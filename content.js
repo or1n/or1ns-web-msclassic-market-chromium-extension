@@ -1523,15 +1523,22 @@
       const wt = worldText;
       if (/zenith/i.test(wt) && !/windia/i.test(wt)) { if (!quiet) statusBar.log("Account is on Zenith: price history skipped (Windia only)"); return null; }
       const world = /windia/i.test(wt) ? "Windia" : null;
-      const r = await fetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=all&interval=day&source=split`, { credentials: "include" });
-      if (!r.ok) return null;
+      let r = null;
+      for (let t = 0; t < 4; t++) {      // slow down and try again when meowdb says "too many requests" or has a hiccup
+        r = await fetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=all&interval=day&source=split`, { credentials: "include" });
+        if (r.ok || (r.status < 500 && r.status !== 429)) break;
+        await sleep(1500 * (t + 1));
+      }
+      if (!r.ok) { fullHistory.lastError = `meowdb answered HTTP ${r.status} for item ${id}`; return null; }
       const json = await r.json();
       const name = givenId ? null : (document.querySelector("h1") || {}).textContent;
       const res = await sendToHub("/api/meowdb/api-capture", { url: r.url, page: location.href, json, name: name ? name.trim() : null, world });
       const first = json.points && json.points[0] && json.points[0].day;
       if (!quiet) statusBar.log(`Price history ${first || "?"} to today: ${res.filed || 0} days filed${res.item_found ? "" : " (item not in the hub list yet)"}`);
+      if (res && res.skipped) fullHistory.lastError = res.skipped;
+      else if (res && !res.item_found) fullHistory.lastError = `item ${id} is not in the hub list`;
       return res;
-    } catch { return null; /* hub off or not signed in */ }
+    } catch (err) { fullHistory.lastError = `item ${id}: ${err.message}`; return null; /* hub off or not signed in */ }
   }
 
   // meowdb item pages you open: the card is saved to the hub (stats, requirements, icon).
@@ -1696,7 +1703,7 @@
       let next = 0, done = 0, filed = 0, empty = 0, stop = false;
       const worker = async () => { while (!stop && next < ids.length) { const id = ids[next++]; const r = await fullHistory(id, true); if (r && r.filed) filed++; else empty++; done++; statusBar.show(`History: ${done} of ${ids.length} items (${filed} filed)`, 100 * done / ids.length, "busy"); await sleep(250); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
-      statusBar.idle(`Crate done: ${filed} items filed, ${empty} without history or not in the hub list`, empty && !filed ? "warn" : "ok");
+      statusBar.idle(`Crate done: ${filed} items filed, ${empty} not filed${empty && fullHistory.lastError ? ` (last problem: ${fullHistory.lastError})` : ""}`, empty ? "warn" : "ok");
     } catch (err) { statusBar.show("Crate prices: " + err.message, null, "bad"); }
   }
   async function stopWalk() { await setKey(WALK_KEY, { queue: [], active: false }); statusBar.walkButtons(false); statusBar.idle("Walk stopped", "ok"); }
