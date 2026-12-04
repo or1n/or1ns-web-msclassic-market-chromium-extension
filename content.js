@@ -735,10 +735,11 @@
       { id: "b-ear-luk", name: "Earring LUK scrolls", q: "earring luk", cat: "Scrolls" },
       { id: "b-cape-dex", name: "Cape DEX scrolls", q: "cape dex", cat: "Scrolls" },
       { id: "b-cape-luk", name: "Cape LUK scrolls", q: "cape luk", cat: "Scrolls" },
-      { id: "b-pet", name: "Pet equips (cash shop, 3,200 NXC)", q: "red ribbon, yellow hat, red hat, black hat, pink laced cap, sky blue laced cap, blue top hat, red top hat", cat: "All" },
-      { id: "b-other", name: "Other thief scrolls", q: "gloves accuracy, gloves crit, earring crit, earring evasion, shoes jump, shoes speed, shoes evasion, overall armor luk, overall armor dex", cat: "Scrolls" },
+      { id: "b-pet-sj", name: "Pet equip SPEED + JUMP scrolls", q: "pet equip speed, pet equip jump", cat: "Scrolls" },
+      { id: "b-shoes-sj", name: "Shoes SPEED + JUMP scrolls", q: "shoes speed, shoes jump", cat: "Scrolls" },
+      { id: "b-other", name: "Other thief scrolls", q: "gloves accuracy, gloves crit, earring crit, earring evasion, shoes evasion, overall armor luk, overall armor dex", cat: "Scrolls" },
     ];
-    const allPresets = () => [...BUILTIN, ...(prefs.presets || [])];
+    const allPresets = () => [...BUILTIN.filter((p) => !(prefs.hiddenLists || []).includes(p.id)), ...(prefs.presets || [])];   // every list can be deleted, the built-in ones are hidden
     const isFavList = (p) => (prefs.presetFavs || []).includes(p.id);
     const itemsOf = (p) => catalog.filter((it) => (p.cat === "All" || it.category === p.cat) && nameMatchQ(it, p.q));
     const favItems = () => { const m = new Map(); for (const p of allPresets().filter(isFavList)) for (const it of itemsOf(p)) m.set(it.id, it); return [...m.values()]; };
@@ -747,7 +748,7 @@
         const its = itemsOf(p), last = its.filter((i) => i.last_scanned).map((i) => Date.parse(i.last_scanned));
         return `<div class="prow" role="listitem"><button class="star ${isFavList(p) ? "on" : ""}" data-pfav="${esc(p.id)}" title="Star: include in “Scan favourite lists”" aria-label="Star ${esc(p.name)}" aria-pressed="${isFavList(p)}">★</button>
           <div style="min-width:0"><div class="name" title="${esc(p.q)}">${esc(p.name)}</div><div class="meta">${its.length} items${last.length ? " · " + (last.length < its.length ? (its.length - last.length) + " never scanned · " : "") + "oldest scan " + esc(ago(new Date(Math.min(...last)).toISOString())) : " · not scanned"}</div></div>
-          <button data-pshow="${esc(p.id)}" title="Show these items in the list below">Show</button><button data-pscan="${esc(p.id)}" class="primary" title="Scan these items now">Scan</button>${p.id.startsWith("u-") ? `<button data-pdel="${esc(p.id)}" title="Delete this list" aria-label="Delete ${esc(p.name)}">×</button>` : "<span></span>"}</div>`;
+          <button data-pshow="${esc(p.id)}" title="Show these items in the list below">Show</button><button data-pscan="${esc(p.id)}" class="primary" title="Scan these items now">Scan</button><button data-pdel="${esc(p.id)}" title="Delete this list" aria-label="Delete ${esc(p.name)}">×</button></div>`;
       }).join("");
       const n = allPresets().filter(isFavList).length;
       $("#favScan").textContent = `★ Scan ${n} favourite list${n === 1 ? "" : "s"}`;
@@ -758,7 +759,7 @@
       if (g("pfav")) { const id = g("pfav"), f = new Set(prefs.presetFavs || []); f.has(id) ? f.delete(id) : f.add(id); prefs.presetFavs = [...f]; savePrefs(); render(); }
       else if (g("pshow")) { const p = find(g("pshow")); Object.assign(prefs, { nameFilter: p.q, filter: p.cat, favsOnly: false }); savePrefs(); $("#nf").value = p.q; $("#favs").checked = false; render(); status(`${itemsOf(p).length} items of “${p.name}” shown.`); }
       else if (g("pscan")) { const p = find(g("pscan")); runScan(itemsOf(p).map((i) => i.id)); }
-      else if (g("pdel")) { prefs.presets = (prefs.presets || []).filter((p) => p.id !== g("pdel")); prefs.presetFavs = (prefs.presetFavs || []).filter((id) => id !== g("pdel")); savePrefs(); render(); }
+      else if (g("pdel")) { if (g("pdel").startsWith("b-")) prefs.hiddenLists = [...new Set([...(prefs.hiddenLists || []), g("pdel")])]; prefs.presets = (prefs.presets || []).filter((p) => p.id !== g("pdel")); prefs.presetFavs = (prefs.presetFavs || []).filter((id) => id !== g("pdel")); savePrefs(); render(); }
     });
     $("#favScan").addEventListener("click", () => runScan(favItems().map((i) => i.id)));
     $("#favShow").addEventListener("click", () => { Object.assign(prefs, { filter: FAVCAT, nameFilter: "", favsOnly: false }); savePrefs(); $("#nf").value = ""; $("#favs").checked = false; render(); status(`${favItems().length} items from your favourite lists shown.`); });
@@ -1534,6 +1535,7 @@
       el.innerHTML = `<div class="b-row"><span class="b-dot"></span><b class="b-title">MSClassic</b><span class="b-text"></span><span class="b-pct"></span>
         <button type="button" data-act="grab" title="Open every collapsed part of this page, read every tab, then save it">Capture + expand all</button>
         <button type="button" data-act="walk" title="Visit the pages this page links to in the same section, one after the other, and capture each">Walk links</button>
+        ${location.hostname === "meowdb.com" ? '<button type="button" data-act="crate" title="Capture the meowdb page (price history included) of every item of one cash shop crate">Crate prices</button>' : ""}
         <button type="button" data-act="stop" class="b-stop" hidden>Stop</button></div>
         <div class="b-bar" hidden><i></i></div><ul class="b-log"></ul>`;
       const css = document.createElement("style");
@@ -1545,7 +1547,7 @@
         #msc-status .b-log{list-style:none;margin:5px 0 0;padding:0;max-height:8.5em;overflow:auto;color:#aab4c3;font-size:12px} #msc-status .b-log li::before{content:"✓ ";color:#4cc38a} #msc-status .b-log li.is-bad::before{content:"✕ ";color:#ff6b6b}
         @keyframes mscp{50%{opacity:.35}}`;
       document.documentElement.append(css, el);
-      el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "stop") stopWalk(); });
+      el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "crate") crateWalk(); else if (b.dataset.act === "stop") stopWalk(); });
     };
     const q = (s) => el && el.querySelector(s);
     return {
@@ -1645,6 +1647,21 @@
     if (!todo.length) { statusBar.idle("Nothing to walk: every linked page is already captured", "ok"); return; }
     await setKey(WALK_KEY, { queue: todo, total: todo.length, active: true });
     statusBar.walkButtons(true); await grabPage({ expand: true, reason: "walk", force: false }); walkNext();
+  }
+  // One cash shop crate at a time: the hub lists the meowdb page of each of its items; every page is captured (its price chart goes to the hub, which files it as daily prices)
+  async function crateWalk() {
+    try {
+      const list = await hubCall("/api/crate-queue", "GET");
+      if (!list.ok) throw new Error("the hub has no crate list yet");
+      const crates = list.json.crates;
+      const pick = window.prompt("Which crate? Type its number:" + NL + crates.map((c, i) => `${i + 1}: ${c.crate} (period ${c.period ?? "-"}, ${String(c.start).slice(0, 10)}, ${c.items} items)`).join(NL), "1");
+      const n = Number(pick); if (!n || n < 1 || n > crates.length) return;
+      const q = await hubCall("/api/crate-queue?i=" + crates[n - 1].i, "GET");
+      if (!q.ok || !q.json.urls.length) throw new Error("no item pages known for this crate yet: capture meowdb.com/msclassic/item-db/all first");
+      statusBar.clear(); statusBar.log(`${q.json.crate}: ${q.json.urls.length} item pages to capture${q.json.missing.length ? `, ${q.json.missing.length} items without a meowdb page yet` : ""}`);
+      await setKey(WALK_KEY, { queue: q.json.urls.slice(1), total: q.json.urls.length, active: true });
+      location.href = q.json.urls[0];
+    } catch (err) { statusBar.show("Crate prices: " + err.message, null, "bad"); }
   }
   async function stopWalk() { await setKey(WALK_KEY, { queue: [], active: false }); statusBar.walkButtons(false); statusBar.idle("Walk stopped", "ok"); }
   async function walkNext() {
