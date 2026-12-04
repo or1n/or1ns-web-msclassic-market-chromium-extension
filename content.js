@@ -1516,25 +1516,147 @@
     } catch { /* hub off */ }
   }
 
-  // Browsing is learning: every page you open on these sites is saved to the hub once every 12 hours (HTML and visible text only, nothing is requested
-  // from the site; scripts and styles are saved by the "Capture this page" button). Pages that change by address (the site's own navigation) are followed.
-  const AUTO_KEY = "msc.autocapture.v1", AUTO_EVERY = 12 * 3600e3;
+  // ---------------------------------------------------------------------------------------------------------------
+  // Browsing is learning. Every page you open on a site this extension runs on is read once, and read again when its content changes.
+  // A banner at the top centre says exactly what it is doing (with a percentage), what it did, and when the page was captured before.
+  // ---------------------------------------------------------------------------------------------------------------
+  const AUTO_KEY = "msc.autocapture.v2", WALK_KEY = "msc.walk.v1", AUTO_EVERY = 12 * 3600e3, WALK_GAP = 11000;   // 11 s between pages: the sites ask for no faster
+  const NL = String.fromCharCode(10);
+  const agoText = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+  const hashOf = (str) => { let h = 2166136261; for (let i = 0; i < str.length; i += 3) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + ":" + str.length; };
+
+  // ---- the banner ----
+  const statusBar = (() => {
+    let el, timer = 0, busy = false;
+    const build = () => {
+      if (el || !document.documentElement) return;
+      el = document.createElement("div"); el.id = "msc-status";
+      el.innerHTML = `<div class="b-row"><span class="b-dot"></span><b class="b-title">MSClassic</b><span class="b-text"></span><span class="b-pct"></span>
+        <button type="button" data-act="grab" title="Open every collapsed part of this page, read every tab, then save it">Capture + expand all</button>
+        <button type="button" data-act="walk" title="Visit the pages this page links to in the same section, one every 11 seconds, and capture each">Walk links</button>
+        <button type="button" data-act="stop" class="b-stop" hidden>Stop</button></div>
+        <div class="b-bar" hidden><i></i></div><ul class="b-log"></ul>`;
+      const css = document.createElement("style");
+      css.textContent = `#msc-status{position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:2147483646;width:min(720px,calc(100vw - 24px));font:13px/1.35 system-ui,sans-serif;color:#e8ecf2;background:#1a1f29f2;border:1px solid #3b4657;border-radius:10px;box-shadow:0 8px 28px #0008;padding:6px 10px;backdrop-filter:blur(6px)}
+        #msc-status .b-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap} #msc-status .b-dot{width:9px;height:9px;border-radius:50%;background:#7a8699;flex:none} #msc-statusBar.is-busy .b-dot{background:#f2b01e;animation:mscp 1s infinite} #msc-statusBar.is-ok .b-dot{background:#4cc38a} #msc-statusBar.is-bad .b-dot{background:#ff6b6b}
+        #msc-status .b-text{flex:1;min-width:8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #msc-status .b-pct{font-variant-numeric:tabular-nums;color:#f2b01e;font-weight:700}
+        #msc-status button{font:inherit;font-size:12px;color:#e8ecf2;background:#2a3140;border:1px solid #3b4657;border-radius:6px;padding:2px 8px;cursor:pointer} #msc-status button:hover{border-color:#f2b01e}
+        #msc-status .b-bar{height:5px;margin-top:5px;background:#2a3140;border-radius:3px;overflow:hidden} #msc-status .b-bar i{display:block;height:100%;width:0;background:#f2b01e;transition:width .15s}
+        #msc-status .b-log{list-style:none;margin:5px 0 0;padding:0;max-height:8.5em;overflow:auto;color:#aab4c3;font-size:12px} #msc-status .b-log li::before{content:"✓ ";color:#4cc38a} #msc-status .b-log li.is-bad::before{content:"✕ ";color:#ff6b6b}
+        @keyframes mscp{50%{opacity:.35}}`;
+      document.documentElement.append(css, el);
+      el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "stop") stopWalk(); });
+    };
+    const q = (s) => el && el.querySelector(s);
+    return {
+      show(text, pct, tone) { build(); if (!el) return; clearTimeout(timer); el.classList.toggle("is-busy", tone === "busy"); el.classList.toggle("is-ok", tone === "ok"); el.classList.toggle("is-bad", tone === "bad"); q(".b-text").textContent = text; q(".b-pct").textContent = pct == null ? "" : Math.round(pct) + "%"; const bar = q(".b-bar"); bar.hidden = pct == null; if (pct != null) bar.firstElementChild.style.width = pct + "%"; busy = tone === "busy"; },
+      log(text, bad) { build(); if (!el) return; const li = document.createElement("li"); li.textContent = text; if (bad) li.className = "is-bad"; const ul = q(".b-log"); ul.append(li); while (ul.children.length > 60) ul.firstChild.remove(); ul.scrollTop = ul.scrollHeight; },
+      clear() { build(); if (el) q(".b-log").innerHTML = ""; },
+      walkButtons(on) { build(); if (!el) return; q(".b-stop").hidden = !on; },
+      idle(text, tone = "ok") { this.show(text, null, tone); },
+      get busy() { return busy; },
+    };
+  })();
+
+  // ---- expand everything on the page and read every tab ----
+  async function expandAll(onStep) {
+    let opened = 0;
+    for (let round = 0; round < 4; round++) {
+      let n = 0;
+      for (const d of document.querySelectorAll("details:not([open])")) { d.open = true; n++; }
+      for (const b of [...document.querySelectorAll('[aria-expanded="false"]:not(#msc-status *)')].slice(0, 120)) { try { b.click(); n++; } catch { /* not clickable */ } }
+      for (const b of [...document.querySelectorAll("button,a[role=button],[role=button]")].filter((x) => /^(show|load|view|see)\s+(more|all)\b|^expand( all)?$|^more$/i.test((x.textContent || "").trim()) && !x.closest("#msc-status")).slice(0, 25)) { try { b.click(); n++; } catch { /* skip */ } }
+      opened += n; onStep(`Expanded ${opened} collapsed part(s) (round ${round + 1})`);
+      if (!n) break; await sleep(500);
+    }
+    // every tab: click it and keep what it shows
+    const tabs = [...document.querySelectorAll('[role="tab"]:not(#msc-status *)')].slice(0, 30), seen = [];
+    for (let i = 0; i < tabs.length; i++) { try { tabs[i].click(); await sleep(350); seen.push("## Tab: " + (tabs[i].textContent || "").trim() + NL + (document.querySelector("main") || document.body).innerText); onStep(`Read tab ${i + 1} of ${tabs.length}: ${(tabs[i].textContent || "").trim().slice(0, 30)}`); } catch { /* skip */ } }
+    return { opened, tabText: seen.join(NL) };
+  }
+
+  // ---- reading and saving one page, step by step ----
+  let grabbing = false;
+  async function grabPage({ expand = false, reason = "auto", force = false } = {}) {
+    if (grabbing) return; grabbing = true;
+    const here = location.origin + location.pathname + location.search;
+    const step = (t, pct, tone = "busy") => { statusBar.show(t, pct, tone); statusBar.log(t); };
+    statusBar.clear();
+    try {
+      step("Starting: reading this page", 3);
+      let extra = "";
+      if (expand) { const e = await expandAll((t) => step(t, 12)); extra = e.tabText; step(`Expanded ${e.opened} parts, read ${extra ? "all tabs" : "no tabs"}`, 25); }
+      const text = (document.body ? document.body.innerText : "") + (extra ? NL + extra : "");
+      const html = "<!doctype html>" + NL + document.documentElement.outerHTML;
+      step(`Read the HTML (${Math.round(html.length / 1024)} KB) and the visible text (${Math.round(text.length / 1024)} KB)`, 35);
+      const hash = hashOf(text);
+      const seen = await getKey(AUTO_KEY, {});
+      const was = seen[here];
+      if (!force && was && was.h === hash && Date.now() - was.t < AUTO_EVERY) { statusBar.idle(`Already captured ${agoText(was.t)}: nothing changed since`, "ok"); statusBar.log(`Already captured ${agoText(was.t)}, same content: nothing to save`); return; }
+      if (was) step(was.h === hash ? "Captured before, saving a fresh copy" : `Content changed since ${agoText(was.t)}: saving the new version`, 40);
+      // the page's own scripts and styles (read from the browser's cache)
+      const urls = [...new Set([...document.scripts].map((s) => s.src).filter(Boolean).concat([...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href)))].filter((u) => u.startsWith(location.origin));
+      const sources = [];
+      for (let i = 0; i < Math.min(urls.length, 60); i++) {
+        const u = urls[i]; step(`Reading ${u.split("?")[0].endsWith(".css") ? "stylesheet" : "script"} ${i + 1} of ${Math.min(urls.length, 60)}: ${u.split("/").pop().slice(0, 40)}`, 40 + 30 * ((i + 1) / Math.min(urls.length, 60)));
+        try { const r = await fetch(u, { credentials: "same-origin" }); if (!r.ok) continue; const t = await r.text(); if (t.length < 4e6) sources.push({ url: u, kind: u.split("?")[0].endsWith(".css") ? "style" : "script", text: t }); } catch { /* cross-origin or gone */ }
+      }
+      step(`Read ${sources.length} script and style files`, 72);
+      const net = await getKey(NET_KEY, netBuffer);
+      step("Saving to the hub (page, files, network log)", 80);
+      const res = await sendToHub("/api/research/capture", { site: location.hostname, url: location.href, title: document.title, reason, html, net, resources: [], sources, text });
+      step(`Saved in ${res.saved}`, 90);
+      for (const line of res.report || []) { statusBar.log(line); }
+      seen[here] = { t: Date.now(), h: hash }; for (const k of Object.keys(seen)) if (Date.now() - seen[k].t > 7 * 864e5) delete seen[k];
+      await setKey(AUTO_KEY, seen);
+      statusBar.idle(`Done: captured and understood by the hub (${(res.report || []).length} steps)`, "ok"); statusBar.show(`Done: captured and understood by the hub`, 100, "ok");
+    } catch (err) {
+      statusBar.show(`Could not save: ${err.message}. Is the hub running?`, null, "bad"); statusBar.log(`Could not save: ${err.message}`, true);
+    } finally { grabbing = false; }
+  }
+
+  // ---- walking a section: the links of this page, one page every 11 seconds ----
+  async function startWalk() {
+    const base = location.pathname.split("/").slice(0, 3).join("/");
+    const here = location.href.split("#")[0];
+    const links = [...new Set([...document.querySelectorAll("a[href]")].map((a) => a.href.split("#")[0]).filter((u) => { try { const x = new URL(u); return x.origin === location.origin && x.pathname.startsWith(base) && u !== here; } catch { return false; } }))].slice(0, 80);
+    const seen = await getKey(AUTO_KEY, {});
+    const todo = links.filter((u) => { const k = new URL(u); const key = k.origin + k.pathname + k.search; return !(seen[key] && Date.now() - seen[key].t < AUTO_EVERY); });
+    statusBar.clear(); statusBar.log(`${links.length} linked pages in this section, ${links.length - todo.length} already captured, ${todo.length} to visit`);
+    if (!todo.length) { statusBar.idle("Nothing to walk: every linked page is already captured", "ok"); return; }
+    await setKey(WALK_KEY, { queue: todo, total: todo.length, active: true });
+    statusBar.walkButtons(true); await grabPage({ expand: true, reason: "walk", force: false }); walkNext();
+  }
+  async function stopWalk() { await setKey(WALK_KEY, { queue: [], active: false }); statusBar.walkButtons(false); statusBar.idle("Walk stopped", "ok"); }
+  async function walkNext() {
+    const w = await getKey(WALK_KEY, null); if (!w || !w.active) return;
+    if (!w.queue.length) { await setKey(WALK_KEY, { queue: [], active: false }); statusBar.walkButtons(false); statusBar.idle("Walk finished: every page captured", "ok"); return; }
+    statusBar.walkButtons(true);
+    const next = w.queue[0], done = w.total - w.queue.length;
+    for (let s = Math.round(WALK_GAP / 1000); s > 0; s--) { const cur = await getKey(WALK_KEY, null); if (!cur || !cur.active) return; statusBar.show(`Walk: ${done} of ${w.total} captured. Next page in ${s} s (the site asks for a pause between pages)`, 100 * done / w.total, "busy"); await sleep(1000); }
+    w.queue.shift(); await setKey(WALK_KEY, w); location.href = next;
+  }
+
+  // ---- automatic: when you open a page, when its address changes, and when its content changes ----
   function startAutoCapture() {
-    if (!["cozy.markets", "meso.watch", "meowdb.com"].includes(location.hostname)) return;
-    let last = "", stableSince = 0;
+    if (!["cozy.markets", "meso.watch", "meowdb.com", "kerning.gg", "msclassicfashion.com", "www.g2g.com"].includes(location.hostname)) return;
+    statusBar.idle("MSClassic: watching this page", "ok");
+    let last = "", stableSince = 0, lastHash = "";
     setInterval(async () => {
+      if (grabbing) return;
       const here = location.origin + location.pathname + location.search;
-      if (here !== last) { last = here; stableSince = Date.now(); return; }
-      if (!stableSince || Date.now() - stableSince < 4000 || document.readyState !== "complete" || !document.body || document.body.innerText.length < 400) return;
-      stableSince = 0;                                                      // once per address change
-      try {
-        const seen = await getKey(AUTO_KEY, {});
-        if (seen[here] && Date.now() - seen[here] < AUTO_EVERY) return;
-        seen[here] = Date.now();
-        for (const k of Object.keys(seen)) if (Date.now() - seen[k] > 7 * 864e5) delete seen[k];
-        await setKey(AUTO_KEY, seen);
-        await sendToHub("/api/research/capture", { site: location.hostname, url: location.href, title: document.title, reason: "auto", html: "<!doctype html>" + String.fromCharCode(10) + document.documentElement.outerHTML, net: [], resources: [], sources: [], text: document.body.innerText });
-      } catch { /* the hub is off: nothing is lost, the page is captured next visit */ }
+      if (here !== last) { last = here; stableSince = Date.now(); lastHash = ""; return; }
+      if (document.readyState !== "complete" || !document.body || document.body.innerText.length < 400) return;
+      const now = hashOf(document.body.innerText);
+      if (stableSince && Date.now() - stableSince >= 4000) {      // the page has settled: read it once
+        stableSince = 0; lastHash = now;
+        const w = await getKey(WALK_KEY, null);
+        await grabPage({ expand: !!(w && w.active), reason: w && w.active ? "walk" : "auto" });
+        if (w && w.active) walkNext();
+      } else if (!stableSince && lastHash && now !== lastHash) { // the same page, new content (refresh, filter, table loaded): look once more
+        lastHash = now; statusBar.show("This page changed: checking for new data", null, "busy"); await sleep(2500);
+        if (hashOf(document.body.innerText) === now) await grabPage({ reason: "changed" });
+      }
     }, 1500);
   }
 
@@ -1545,7 +1667,8 @@
     startAutoCapture();
   }
 
-  const startAll = () => { startSiteFeatures(); initPanel(); };
+  const EXTRA_SITES = new Set(["kerning.gg", "msclassicfashion.com", "www.g2g.com"]);   // read and saved like the main sites, without the market panel
+  const startAll = () => { if (EXTRA_SITES.has(location.hostname)) { startAutoCapture(); return; } startSiteFeatures(); initPanel(); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startAll);
   else startAll();
 })();
