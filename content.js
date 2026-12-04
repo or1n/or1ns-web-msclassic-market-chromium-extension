@@ -159,7 +159,9 @@
   async function setKey(key, value) {
     try { await chrome.storage.local.set({ [key]: value }); } catch { /* not saved */ }
   }
-  const newItem = (x) => ({ id: x.id, name: x.name || `Item ${x.id}`, category: x.category || guessCategory(x.name || ""), favorite: !!x.favorite, last_scanned: x.last_scanned || null, lowest: x.lowest ?? null, listings: x.listings ?? null });
+  const newItem = (x) => ({ id: x.id, name: x.name || `Item ${x.id}`, category: x.category || guessCategory(x.name || ""), favorite: !!x.favorite, last_scanned: x.last_scanned || null, lowest: x.lowest ?? null, listings: x.listings ?? null, game_id: x.game_id ?? null });
+  // Equipment can be gender-locked: tops 1040 / 1041, overalls 1050 / 1051, bottoms 1060 / 1061 are male / female (same rule as the web apps).
+  const genderOfId = (gid) => { const p = Math.floor(Number(gid) / 1000); return [1040, 1050, 1060].includes(p) ? "male" : [1041, 1051, 1061].includes(p) ? "female" : null; };
 
   // ---- listings ----
   // One shared gate keeps every request to the site at least DELAY_MS apart, however many run at once.
@@ -290,6 +292,22 @@
     return rows;
   }
 
+  // Market history for one item, from the site's own data: today's market numbers (listed, sold, medians, volume) and the sales of the last
+  // 7 days with who sold, shop name, channel, room and price. Saved to the hub (one row per sale, never twice), so every item builds a history.
+  async function captureHistory(id, onStatus = () => {}) {
+    const d = await getJson(`/api/items/${id}`);
+    if (d && d.stats) await sendToHub("/api/market-snapshot", { item_id: id, stats: d.stats, source: location.hostname });
+    const rows = [];
+    for (let page = 1; page <= 3; page++) {
+      onStatus(`${id}: sales page ${page}`);
+      const j = await getJson(`/api/items/${id}/sightings?page=${page}&size=100&sort=price&dir=asc&within=604800&show=sold&group=1`);
+      for (const r of j.rows || []) if (r.sold) rows.push({ sold_at: new Date(r.at * 1000).toISOString(), price: Number.isFinite(r.unit_price) ? r.unit_price : r.price, qty: r.qty ?? 1, shop: r.shop ?? null, shop_title: r.shop_title ?? null, channel: r.channel ?? null, room: r.fm_room ?? null, map_name: r.map_name ?? r.map ?? null, stats: r.stats || null });
+      if (page >= (j.pages || 1)) break;
+    }
+    if (rows.length) await sendToHub("/api/sales", { item_id: id, rows });
+    return rows.length;
+  }
+
   // The site's own item list (the same data its list page shows): every page of a filter such as cat=Equip&job=Any&sub=Earring.
   // Each row: id, name, lvl (level), fm (usual price), low, median, count (listed), sold, last_at, trend7, sub, job, cat.
   async function listItems(params, onStatus = () => {}) {
@@ -390,39 +408,75 @@
   // ---- panel (Shadow DOM) ----
   const STYLE = `
     :host { all: initial; }
-    .panel { --bg:#ffffff; --fg:#1b1f27; --muted:#5b6370; --panel:#f5f7fa; --line:#d7dce3; --accent:#2e7dd7; --accent-fg:#ffffff; --ok:#1f8a4c; --warn:#a46a00; --bad:#c23b3b; --star:#c48a00;
-      position:fixed; right:12px; bottom:12px; z-index:2147483647; width:min(380px, calc(100vw - 24px)); max-height:78vh; display:flex; flex-direction:column;
-      background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.25);
-      font:13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; zoom:var(--scale,1); }
-    @media (prefers-color-scheme: dark) { .panel.auto { --bg:#1d212a; --fg:#eef1f6; --muted:#a6afbd; --panel:#262c37; --line:#3a4150; --accent:#63a8ff; --accent-fg:#0b1220; --ok:#5fd38f; --warn:#f0c24a; --bad:#ff8585; --star:#f5c542; } }
-    .panel.dark { --bg:#1d212a; --fg:#eef1f6; --muted:#a6afbd; --panel:#262c37; --line:#3a4150; --accent:#63a8ff; --accent-fg:#0b1220; --ok:#5fd38f; --warn:#f0c24a; --bad:#ff8585; --star:#f5c542; }
-    .panel.light { --bg:#ffffff; --fg:#1b1f27; --muted:#5b6370; --panel:#f5f7fa; --line:#d7dce3; --accent:#2e7dd7; --accent-fg:#ffffff; --ok:#1f8a4c; --warn:#8a5a00; --bad:#b42323; --star:#b07800; }
-    header { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line); }
-    header h1 { font-size:14px; margin:0; flex:1; }
-    header small { color:var(--muted); }
-    .body { overflow:auto; padding:10px 12px; display:grid; gap:8px; }
+    /* Same tokens as the web apps (web-apps/shared/design/tokens.css): square corners, gold accent, 4px grid. */
+    .panel { --bg:#1b1d21; --bg2:#22252b; --panel:#2a2e35; --panel2:#323740; --line:#3d434d; --fg:#e9ebef; --muted:#9aa2ae; --accent:#c8b476; --accent-fg:#1d1a10; --link:#87b1d7; --ok:#96c79c; --warn:#c7b073; --bad:#db9393;
+      position:fixed; right:12px; bottom:12px; z-index:2147483647; width:min(420px, calc(100vw - 24px)); max-height:86vh; display:flex; flex-direction:column;
+      background:var(--bg); color:var(--fg); border:1px solid var(--line); box-shadow:0 8px 24px rgba(0,0,0,.45);
+      font:13px/1.4 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif; zoom:var(--scale,1); }
+    @media (prefers-color-scheme: light) { .panel.auto { --bg:#e7e9ec; --bg2:#dfe2e6; --panel:#f6f7f9; --panel2:#ebedf1; --line:#c7ccd4; --fg:#22262c; --muted:#5b6370; --accent:#8c7336; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); } }
+    .panel.light { --bg:#e7e9ec; --bg2:#dfe2e6; --panel:#f6f7f9; --panel2:#ebedf1; --line:#c7ccd4; --fg:#22262c; --muted:#5b6370; --accent:#8c7336; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); }
+    header { display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--bg2); border-bottom:1px solid var(--line); }
+    .brand { flex:1; min-width:0; }
+    header h1 { font-size:14px; margin:0; letter-spacing:.02em; }
+    header small { display:block; color:var(--muted); font-size:11px; }
+    .body { overflow:auto; display:flex; flex-direction:column; min-height:0; flex:1; }
+    .tabs { display:flex; gap:0; background:var(--bg2); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:1; }
+    .tabs button { flex:1; background:none; border:0; border-bottom:2px solid transparent; color:var(--muted); padding:8px 6px; font-weight:600; min-height:0; }
+    .tabs button:hover { color:var(--fg); border-color:var(--line); }
+    .tabs button[aria-selected=true] { color:var(--accent); border-bottom-color:var(--accent); }
+    .panes { padding:8px 10px; display:grid; gap:8px; }
+    .pane { display:none; gap:8px; } .pane.on { display:grid; }
+    .card { background:var(--panel); border:1px solid var(--line); padding:8px; display:grid; gap:6px; }
+    .card h2 { margin:0; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); display:flex; align-items:center; gap:6px; }
+    .card p { margin:0; }
+    .step { display:inline-grid; place-items:center; width:16px; height:16px; background:var(--accent); color:var(--accent-fg); font-size:11px; font-weight:700; letter-spacing:0; }
     .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
-    input[type=text], input[type=search], select { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:inherit; min-height:30px; box-sizing:border-box; }
+    .field { display:flex; flex-direction:column; gap:2px; font-size:11px; color:var(--muted); }
+    .field input[type=number] { width:4.5em; }
+    input[type=text], input[type=search], input[type=number], select { background:var(--bg); color:var(--fg); border:1px solid var(--line); padding:5px 8px; font:inherit; min-height:30px; box-sizing:border-box; }
     input[type=text], input[type=search] { flex:1; min-width:0; }
-    button { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:5px 10px; font:inherit; min-height:30px; cursor:pointer; }
+    select { appearance:none; padding-right:26px; background-image:linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position:calc(100% - 14px) 55%, calc(100% - 9px) 55%; background-size:5px 5px, 5px 5px; background-repeat:no-repeat; cursor:pointer; }
+    select:hover, input:hover { border-color:var(--accent); }
+    input[type=number] { appearance:textfield; -moz-appearance:textfield; text-align:center; }
+    input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner-spin-button { appearance:none; margin:0; }
+    .field select, .field input { width:100%; }
+    button { background:var(--panel2); color:var(--fg); border:1px solid var(--line); padding:5px 10px; font:inherit; min-height:30px; cursor:pointer; }
     button:hover { border-color:var(--accent); }
     button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
     button.primary { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); font-weight:700; }
+    button.wide { flex:1; }
     button:disabled { opacity:.5; cursor:not-allowed; }
-    .list { max-height:38vh; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+    .list { max-height:34vh; overflow:auto; border:1px solid var(--line); background:var(--bg); }
+    .grp { position:sticky; top:0; background:var(--bg2); color:var(--accent); font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; padding:3px 8px; border-bottom:1px solid var(--line); }
     .item { display:grid; grid-template-columns:auto auto 1fr auto; gap:6px; align-items:center; padding:6px 8px; border-bottom:1px solid var(--line); }
     .item:last-child { border-bottom:0; }
     .item:hover { background:var(--panel); }
     .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .meta { color:var(--muted); font-size:12px; }
     .star { background:none; border:0; padding:0; min-height:0; font-size:16px; color:var(--muted); }
-    .star.on { color:var(--star); }
+    .star.on { color:var(--accent); }
     .stale { color:var(--warn); } .fresh { color:var(--ok); } .never { color:var(--bad); }
-    .chip { display:inline-block; font-size:11px; padding:1px 6px; border-radius:999px; background:var(--panel); border:1px solid var(--line); color:var(--muted); }
+    .chip { display:inline-block; font-size:11px; padding:0 6px; background:var(--panel2); border:1px solid var(--line); color:var(--muted); }
+    .chip.good { color:var(--ok); border-color:var(--ok); }
+    .hit { padding:6px 8px; border-bottom:1px solid var(--line); display:grid; gap:2px; }
+    .hit:last-child { border-bottom:0; }
+    .hit__top { display:flex; gap:8px; align-items:baseline; }
+    .hit__top .name { flex:1; min-width:0; }
+    .hit .price { color:var(--accent); font-variant-numeric:tabular-nums; }
+    .hit a { color:var(--link); text-decoration:none; } .hit a:hover { text-decoration:underline; }
+    .mini { min-height:0; padding:1px 6px; font-size:11px; text-transform:none; letter-spacing:0; margin-left:auto; }
+    .grow { flex:1; min-width:6em; } .grow input { width:100%; box-sizing:border-box; }
+    .prow { display:grid; grid-template-columns:auto 1fr auto auto auto; gap:6px; align-items:center; padding:5px 8px; border-bottom:1px solid var(--line); }
+    .prow:last-child { border-bottom:0; }
+    .srow { display:flex; gap:6px; align-items:center; margin-bottom:4px; }
+    .srow select { flex:1; min-width:0; } .srow input { width:4em; }
+    #toolsBox summary { cursor:pointer; color:var(--muted); font-size:12px; } #toolsBox[open] summary { margin-bottom:6px; }
+    .big { font-size:15px; font-weight:700; padding:4px 0; }
+    #foot { border-top:1px solid var(--line); background:var(--bg2); padding:6px 10px; }
     .status { min-height:1.4em; font-size:12px; color:var(--muted); white-space:pre-wrap; }
     .status.ok { color:var(--ok); } .status.warn { color:var(--warn); } .status.bad { color:var(--bad); }
     progress { width:100%; height:6px; accent-color:var(--accent); }
-    .hidden { display:none !important; }
+    .hidden, [hidden] { display:none !important; }
     .empty { color:var(--muted); padding:12px; text-align:center; }
     @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
   `;
@@ -437,8 +491,11 @@
     try {
       const r = await getHub("/api/items?limit=1000");
       hubOn = true;
+      try { const g = (await getHub("/api/prefs?keys=gender")).prefs?.gender?.value; if (g === "male" || g === "female" || g === "any") prefs.gender = g; } catch { /* hub older than this setting */ }
       for (const h of r.items) {
-        if (!catalog.some((c) => c.id === h.id)) catalog.push(newItem({ id: h.id, name: h.name, category: h.category, favorite: !!h.favorite, last_scanned: h.last_scanned, lowest: h.lowest, listings: h.listings }));
+        const have = catalog.find((c) => c.id === h.id);
+        if (have) have.game_id = have.game_id ?? h.game_id ?? null;
+        else catalog.push(newItem({ id: h.id, name: h.name, category: h.category, favorite: !!h.favorite, last_scanned: h.last_scanned, lowest: h.lowest, listings: h.listings, game_id: h.game_id }));
       }
       await setKey(CATALOG_KEY, catalog);
     } catch { /* hub off: the local list is used */ }
@@ -449,7 +506,7 @@
     root.innerHTML = `<style>${STYLE}</style>
       <div class="panel ${prefs.theme}" style="--scale:${prefs.scale}">
         <header>
-          <h1>MSClassic Market Export <small id="ver"></small></h1>
+          <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small></div>
           <button id="theme" title="Theme: match browser, dark or light" aria-label="Change theme">◐</button>
           <select id="scale" title="Text size" aria-label="Text size">
             <option value="0.9">A−</option><option value="1">A</option><option value="1.15">A+</option><option value="1.3">A++</option>
@@ -457,82 +514,160 @@
           <button id="min" title="Minimise" aria-label="Minimise panel">–</button>
         </header>
         <div class="body" id="body">
-          <div class="row">
-            <input id="q" type="search" placeholder="Type a name, ID or URL to add…" aria-label="Add item by name, ID or URL">
-            <button id="add" class="primary">Add</button>
+          <nav class="tabs" id="tabs" role="tablist" aria-label="Sections"></nav>
+          <div class="panes">
+
+            <section class="pane" data-pane="items" role="tabpanel">
+              <div class="card">
+                <h2>Lists <span class="meta">saved filters: show them, scan them</span></h2>
+                <div class="row">
+                  <button id="favScan" class="primary" title="Scan every item of all your starred lists, one after another">★ Scan favourite lists</button>
+                  <button id="favShow" title="Show the items of all starred lists together">Show them</button>
+                </div>
+                <div class="list" id="presets" role="list"></div>
+                <div class="row"><button id="presetSave" title="Save the name filter and type chosen below as a new list">+ Save current filter as a list</button></div>
+              </div>
+              <div class="card">
+                <h2><span class="step">1</span> Add items</h2>
+                <div class="row">
+                  <input id="q" type="search" placeholder="Name, ID or item URL…" aria-label="Add item by name, ID or URL">
+                  <button id="add" class="primary">Add</button>
+                </div>
+                <div class="row">
+                  <button id="pageAdd" title="Add every item link on this page">+ Items on this page</button>
+                  <button id="listAll" title="Walk every page of this list (pager) and add all items with their usual price">Add whole list</button>
+                  <span class="meta" id="pageCount"></span>
+                </div>
+              </div>
+              <div class="card">
+                <h2><span class="step">2</span> Choose what to show <span class="meta" id="nfCount"></span></h2>
+                <div class="row">
+                  <input id="nf" type="search" placeholder="Name contains… e.g. luk  or  claw attack  (comma = or)" aria-label="Show only items whose name contains these words">
+                </div>
+                <div class="row">
+                  <label class="field">Type <select id="cat" aria-label="Filter by type"></select></label>
+                  <label class="field">Sort <select id="sort" aria-label="Sort">
+                    <option value="category">Type, then name</option>
+                    <option value="name">Name A–Z</option>
+                    <option value="stale">Oldest scan first</option>
+                    <option value="recent">Newest scan first</option>
+                    <option value="price">Lowest price</option>
+                  </select></label>
+                  <label class="field">Gender <select id="gender" aria-label="Gender">
+                    <option value="any">Any</option><option value="male">Male</option><option value="female">Female</option>
+                  </select></label>
+                  <label class="meta"><input type="checkbox" id="favs"> ★ only</label>
+                </div>
+              </div>
+              <div class="card">
+                <h2><span class="step">3</span> Select and scan <span class="meta" id="selCount"></span></h2>
+                <div class="row">
+                  <button id="all">Select shown</button>
+                  <button id="staleSel" title="Select items not scanned in the last 24 hours">Select not scanned today</button>
+                  <button id="none">Clear</button>
+                </div>
+                <div class="list" id="list" role="list"></div>
+                <div class="row"><button id="scan" class="primary wide">Scan selected</button></div>
+              </div>
+              <div class="card" id="cheapCard" hidden>
+                <h2>Cheapest found <span class="meta" id="cheapMeta"></span></h2>
+                <div class="list" id="cheapList" role="list"></div>
+              </div>
+            </section>
+
+            <section class="pane" data-pane="hunt" role="tabpanel">
+              <div class="card">
+                <h2><span class="step">1</span> Which items <button id="hFromPage" class="mini" title="Copy type, class, level and name from the list open in this tab">Use this page's list</button></h2>
+                <div class="row">
+                  <label class="field">Type <select id="hSub" aria-label="Equip type"></select></label>
+                  <label class="field">Gender <select id="hGender" aria-label="Gender of the item"><option value="any">Any</option><option value="male">Male</option><option value="female">Female</option></select></label>
+                  <label class="field">Class <select id="hJob" aria-label="Class the item is for">
+                    <option value="Thief">Thief only</option><option value="Any">Any class</option><option value="Both">Thief + Any class</option>
+                  </select></label>
+                </div>
+                <div class="row">
+                  <label class="field">Level from<input id="hLvMin" type="number" min="0" max="250" step="1" placeholder="0" aria-label="Lowest item level"></label>
+                  <label class="field">to<input id="hLvMax" type="number" min="0" max="250" step="1" placeholder="any" aria-label="Highest item level"></label>
+                  <label class="field grow">Name contains<input id="hName" type="search" placeholder="e.g. Emerald" aria-label="Item name search"></label>
+                </div>
+                <p class="meta" id="hList"></p>
+              </div>
+              <div class="card">
+                <h2><span class="step">2</span> Stats it must have
+                  <select id="hMatch" class="mini" aria-label="How the stats combine"><option value="all">all of these</option><option value="any">any of these</option></select></h2>
+                <div id="hStats"></div>
+              </div>
+              <div class="card">
+                <h2><span class="step">3</span> Scan and sort</h2>
+                <div class="row">
+                  <label class="field">Listed within <select id="hWin" aria-label="Listed within">
+                    <option value="1800">30 min</option><option value="3600" selected>1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option>
+                  </select></label>
+                  <label class="field">Sort <select id="hSort" aria-label="Sort">
+                    <option value="price">Cheapest first</option><option value="newest">Newest first</option><option value="stat">Highest stats first</option>
+                  </select></label>
+                </div>
+                <div class="row">
+                  <button id="hGo" class="primary wide">Scan these items</button>
+                  <button id="hAgain" title="Change the numbers above and press this: the saved scan is filtered again, nothing is requested from the site">Filter saved scan</button>
+                </div>
+                <progress id="hProg" value="0" max="1" class="hidden"></progress>
+                <div class="status" id="hStatus" role="status"></div>
+              </div>
+              <div class="list" id="hResults"></div>
+            </section>
+
+            <section class="pane" data-pane="prices" role="tabpanel">
+              <div class="card">
+                <h2>meso.watch prices</h2>
+                <p class="meta">Nothing to click: the table data this page loads is read and saved to the hub, no scrolling needed.</p>
+                <label class="meta"><input type="checkbox" id="autoSave"> Save prices automatically</label>
+                <div class="big" id="mesoBox">Waiting for the page's data…</div>
+              </div>
+            </section>
+
           </div>
-          <div class="row">
-            <button id="pageAdd" title="Add every item link on this page">+ Items on this page</button>
-            <button id="listAll" title="Walk every page of this list (pager) and add all items with their usual price">Scan all pages of this list</button>
-            <span class="meta" id="pageCount"></span>
-          </div>
-          <div class="row">
-            <input id="nf" type="search" placeholder="Show only… e.g. luk   or   claw attack   (comma = or)" aria-label="Show only items whose name contains these words">
-            <span class="meta" id="nfCount"></span>
-          </div>
-          <div class="row">
-            <select id="cat" aria-label="Filter by category"></select>
-            <select id="sort" aria-label="Sort">
-              <option value="name">Name A–Z</option>
-              <option value="stale">Oldest scan first</option>
-              <option value="recent">Newest scan first</option>
-              <option value="price">Lowest price</option>
-              <option value="category">Category</option>
-            </select>
-            <label class="meta"><input type="checkbox" id="favs"> ★ only</label>
-          </div>
-          <div class="row">
-            <button id="all">Select shown</button>
-            <button id="none">Clear</button>
-            <button id="staleSel" title="Select items not scanned in the last 24 hours">Select stale (24 h)</button>
-          </div>
-          <section class="filter" aria-label="Hunt: scan this list and find the cheapest items with a stat">
-            <div class="row"><b>Hunt (this list)</b> <span class="meta" id="hList"></span></div>
+        </div>
+        <footer id="foot">
+          <details id="toolsBox"><summary>Tools</summary>
             <div class="row">
-              <select id="hStat" aria-label="Stat">
-                <option value="luk">LUK</option><option value="dex">DEX</option><option value="str">STR</option><option value="int">INT</option>
-                <option value="watk">W.ATT</option><option value="matk">M.ATT</option><option value="critDamage">Crit damage</option><option value="critRate">Crit rate</option>
-                <option value="acc">Accuracy</option><option value="avoid">Avoid</option><option value="speed">Speed</option><option value="jump">Jump</option>
-              </select>
-              <label class="meta">at least +<input id="hMin" type="number" min="0" step="1" value="1" style="width:3.2em" aria-label="Minimum stat value"></label>
-              <label class="meta">up to level <input id="hLvl" type="number" min="0" max="250" step="1" value="50" style="width:3.4em" aria-label="Highest level"></label>
+              <button id="alerts" title="Ask the hub which listings match your per-stat rules">Check alerts</button>
+              <button id="gaps" title="What data is still missing for your items">Data gaps</button>
+              <button id="card" title="On a meowdb item page: save its item card (stats, requirements) for the planner">Read item card (meowdb)</button>
+              <button id="capture" title="Save this page and what the site calls, for learning">Capture this page</button>
             </div>
-            <div class="row">
-              <select id="hWin" aria-label="Listed within">
-                <option value="1800">Last 30 min</option><option value="3600" selected>Last 1 hour</option><option value="21600">Last 6 hours</option><option value="86400">Last 24 hours</option>
-              </select>
-              <select id="hSort" aria-label="Sort">
-                <option value="price">Cheapest first</option><option value="newest">Newest first</option><option value="stat">Highest stat first</option>
-              </select>
-              <label class="meta" title="Also read the thief-only list when this list is 'Any job'"><input id="hThief" type="checkbox" checked> + Thief</label>
-            </div>
-            <div class="row">
-              <button id="hGo" class="primary">Scan this list</button>
-              <button id="hAgain" title="Change the numbers above and press this: the saved scan is filtered again, nothing is requested from the site">Filter saved scan</button>
-            </div>
-            <progress id="hProg" value="0" max="1" class="hidden"></progress>
-            <div class="status" id="hStatus" role="status"></div>
-            <div class="list" id="hResults"></div>
-          </section>
-          <div class="status" id="alerts-box" role="status" style="white-space:pre-wrap"></div>
-          <div class="list" id="list" role="list"></div>
-          <div class="row">
-            <button id="scan" class="primary">Scan selected</button>
-            <button id="capture" title="Save this page and what the site calls, for learning">Capture page</button>
-          </div>
-          <div class="row">
-            <button id="card" title="On a meowdb item page: save its item card (stats, requirements) for the planner">Read item card</button>
-            <button id="alerts" title="Ask the hub which listings match your per-stat rules">Check alerts</button>
-            <button id="gaps" title="What data is still missing for your items">Data gaps</button>
-          </div>
+            <div class="status" id="alerts-box" role="status"></div>
+          </details>
           <progress id="prog" value="0" max="1" class="hidden"></progress>
           <div class="status" id="status" role="status" aria-live="polite"></div>
-        </div>
+        </footer>
       </div>`;
     document.documentElement.appendChild(host);
     const $ = (sel) => root.querySelector(sel);
     const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; };
-    $("#ver").textContent = `v${chrome.runtime.getManifest().version} · hub ${hubOn ? "on" : "off"}`;
+    const siteName = /meso\.watch$/.test(location.hostname) ? "meso.watch reader" : /cozy\.markets$/.test(location.hostname) ? "cozy.markets reader" : location.hostname;
+    $("#ver").textContent = `v${chrome.runtime.getManifest().version} · ${siteName} · hub ${hubOn ? "on" : "off"}`;
+    // Sections: only the ones that make sense on this site, so each site shows its own clear set.
+    const mode = /meso\.watch$/.test(location.hostname) ? "meso" : /cozy\.markets$/.test(location.hostname) ? "cozy" : "other";
+    const TABS = { cozy: [["items", "Items"], ["hunt", "Hunt"]], meso: [["prices", "Prices"]], other: [] }[mode];   // Tools live in the footer on every site
+    const showTab = (id) => {
+      if (!TABS.length) return;
+      if (!TABS.some(([k]) => k === id)) id = TABS[0][0];
+      prefs.tab = id; savePrefs();
+      root.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.dataset.pane === id));
+      root.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === id)));
+    };
+    if (!TABS.length) { $("#tabs").hidden = true; $("#toolsBox").open = true; }
+    $("#tabs").innerHTML = TABS.map(([k, label]) => `<button type="button" role="tab" data-tab="${k}">${label}</button>`).join("");
+    $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); });
+    if (mode === "meso") {
+      const seen = new Set();
+      const box = $("#mesoBox");
+      $("#autoSave").checked = prefs.autoSave !== false;
+      $("#autoSave").addEventListener("change", (e) => { prefs.autoSave = e.target.checked; savePrefs(); });
+      document.addEventListener("msc-meso-saved", (e) => { for (const n of e.detail.names) seen.add(n); box.textContent = `${seen.size} items saved · last at ${new Date().toLocaleTimeString()}`; status("meso.watch prices saved to the hub.", "ok"); });
+      status("meso.watch: open the price table; its data is read and saved automatically.");
+    }
     $("#scale").value = String(prefs.scale);
 
     const save = async () => {
@@ -561,11 +696,12 @@
     // Categories filter, sorting and the list.
     function fillCats() {
       const used = new Set(catalog.map((x) => x.category));
-      const opts = ["All", ...CATEGORIES.filter((c) => used.has(c) || c === "Other")];
+      const opts = ["All", FAVCAT, ...CATEGORIES.filter((c) => used.has(c) || c === "Other")];
       $("#cat").innerHTML = opts.map((c) => `<option ${c === prefs.filter ? "selected" : ""}>${esc(c)}</option>`).join("");
     }
     $("#sort").value = prefs.sort;
     $("#favs").checked = prefs.favsOnly;
+    $("#gender").value = prefs.gender || "any";
 
     function sorted(list) {
       const by = {
@@ -579,14 +715,61 @@
     }
 
     // Name filter: every word must appear in the name; a comma separates alternatives ("luk, dex" = luk OR dex).
-    function nameMatch(it) {
-      const q = (prefs.nameFilter || "").toLowerCase().trim();
+    function nameMatchQ(it, query) {
+      const q = (query || "").toLowerCase().trim();
       if (!q) return true;
       const n = it.name.toLowerCase();
-      return q.split(",").some((alt) => alt.trim().split(/s+/).filter(Boolean).every((w) => n.includes(w)));
+      return q.split(",").some((alt) => alt.trim().split(/\s+/).filter(Boolean).every((w) => n.includes(w)));
     }
+    const nameMatch = (it) => nameMatchQ(it, prefs.nameFilter);
+
+    // ---- Lists (presets): saved name filter + type. Built in for the thief scrolls; you can save your own, star them, scan one or all starred. ----
+    const FAVCAT = "★ Favourite lists";
+    const BUILTIN = [
+      { id: "b-gloves-atk", name: "Gloves Attack scrolls", q: "gloves attack", cat: "Scrolls" },
+      { id: "b-claw-atk", name: "Claw Attack scrolls", q: "claw attack", cat: "Scrolls" },
+      { id: "b-ear-dex", name: "Earring DEX scrolls", q: "earring dex", cat: "Scrolls" },
+      { id: "b-ear-luk", name: "Earring LUK scrolls", q: "earring luk", cat: "Scrolls" },
+      { id: "b-cape-dex", name: "Cape DEX scrolls", q: "cape dex", cat: "Scrolls" },
+      { id: "b-cape-luk", name: "Cape LUK scrolls", q: "cape luk", cat: "Scrolls" },
+      { id: "b-pet", name: "Pet equips (cash shop, 3,200 NXC)", q: "red ribbon, yellow hat, red hat, black hat, pink laced cap, sky blue laced cap, blue top hat, red top hat", cat: "All" },
+      { id: "b-other", name: "Other thief scrolls", q: "gloves accuracy, gloves crit, earring crit, earring evasion, shoes jump, shoes speed, shoes evasion, overall armor luk, overall armor dex", cat: "Scrolls" },
+    ];
+    const allPresets = () => [...BUILTIN, ...(prefs.presets || [])];
+    const isFavList = (p) => (prefs.presetFavs || []).includes(p.id);
+    const itemsOf = (p) => catalog.filter((it) => (p.cat === "All" || it.category === p.cat) && nameMatchQ(it, p.q));
+    const favItems = () => { const m = new Map(); for (const p of allPresets().filter(isFavList)) for (const it of itemsOf(p)) m.set(it.id, it); return [...m.values()]; };
+    function renderPresets() {
+      $("#presets").innerHTML = allPresets().map((p) => {
+        const its = itemsOf(p), last = its.filter((i) => i.last_scanned).map((i) => Date.parse(i.last_scanned));
+        return `<div class="prow" role="listitem"><button class="star ${isFavList(p) ? "on" : ""}" data-pfav="${esc(p.id)}" title="Star: include in “Scan favourite lists”" aria-label="Star ${esc(p.name)}" aria-pressed="${isFavList(p)}">★</button>
+          <div style="min-width:0"><div class="name" title="${esc(p.q)}">${esc(p.name)}</div><div class="meta">${its.length} items${last.length ? " · " + (last.length < its.length ? (its.length - last.length) + " never scanned · " : "") + "oldest scan " + esc(ago(new Date(Math.min(...last)).toISOString())) : " · not scanned"}</div></div>
+          <button data-pshow="${esc(p.id)}" title="Show these items in the list below">Show</button><button data-pscan="${esc(p.id)}" class="primary" title="Scan these items now">Scan</button>${p.id.startsWith("u-") ? `<button data-pdel="${esc(p.id)}" title="Delete this list" aria-label="Delete ${esc(p.name)}">×</button>` : "<span></span>"}</div>`;
+      }).join("");
+      const n = allPresets().filter(isFavList).length;
+      $("#favScan").textContent = `★ Scan ${n} favourite list${n === 1 ? "" : "s"}`;
+      $("#favScan").disabled = !n; $("#favShow").disabled = !n;
+    }
+    $("#presets").addEventListener("click", (e) => {
+      const g = (k) => e.target.closest(`[data-${k}]`)?.dataset[k], find = (id) => allPresets().find((p) => p.id === id);
+      if (g("pfav")) { const id = g("pfav"), f = new Set(prefs.presetFavs || []); f.has(id) ? f.delete(id) : f.add(id); prefs.presetFavs = [...f]; savePrefs(); render(); }
+      else if (g("pshow")) { const p = find(g("pshow")); Object.assign(prefs, { nameFilter: p.q, filter: p.cat, favsOnly: false }); savePrefs(); $("#nf").value = p.q; $("#favs").checked = false; render(); status(`${itemsOf(p).length} items of “${p.name}” shown.`); }
+      else if (g("pscan")) { const p = find(g("pscan")); runScan(itemsOf(p).map((i) => i.id)); }
+      else if (g("pdel")) { prefs.presets = (prefs.presets || []).filter((p) => p.id !== g("pdel")); prefs.presetFavs = (prefs.presetFavs || []).filter((id) => id !== g("pdel")); savePrefs(); render(); }
+    });
+    $("#favScan").addEventListener("click", () => runScan(favItems().map((i) => i.id)));
+    $("#favShow").addEventListener("click", () => { Object.assign(prefs, { filter: FAVCAT, nameFilter: "", favsOnly: false }); savePrefs(); $("#nf").value = ""; $("#favs").checked = false; render(); status(`${favItems().length} items from your favourite lists shown.`); });
+    $("#presetSave").addEventListener("click", () => {
+      const name = (window.prompt("Name for this list (it saves the name filter and type chosen in step 2):", prefs.nameFilter || "") || "").trim();
+      if (!name) return;
+      prefs.presets = [...(prefs.presets || []), { id: "u-" + Date.now(), name, q: prefs.nameFilter || "", cat: prefs.filter === FAVCAT ? "All" : prefs.filter || "All" }];
+      savePrefs(); render(); status(`Saved the list “${name}”.`, "ok");
+    });
+
+    const genderOkItem = (it) => { const w = prefs.gender || "any"; const g = genderOfId(it.game_id); return w === "any" || !g || g === w; };
     function shown() {
-      return sorted(catalog.filter((it) => (prefs.filter === "All" || it.category === prefs.filter) && (!prefs.favsOnly || it.favorite) && nameMatch(it)));
+      const fav = prefs.filter === FAVCAT ? new Set(favItems().map((i) => i.id)) : null;
+      return sorted(catalog.filter((it) => (fav ? fav.has(it.id) : prefs.filter === "All" || it.category === prefs.filter) && (!prefs.favsOnly || it.favorite) && nameMatch(it) && genderOkItem(it)));
     }
 
     function freshClass(it) {
@@ -596,7 +779,8 @@
 
     function render() {
       const rows = shown();
-      $("#list").innerHTML = rows.length ? rows.map((it) => `
+      let lastGroup = null;
+      $("#list").innerHTML = rows.length ? rows.map((it) => `${prefs.sort === "category" && it.category !== lastGroup ? `<div class="grp">${esc((lastGroup = it.category) || "Other")}</div>` : ""}
         <div class="item" role="listitem" data-id="${it.id}">
           <input type="checkbox" data-sel="${it.id}" aria-label="Select ${esc(it.name)}" ${selected.has(it.id) ? "checked" : ""}>
           <button class="star ${it.favorite ? "on" : ""}" data-fav="${it.id}" title="Favourite" aria-label="Favourite">★</button>
@@ -610,9 +794,10 @@
           </div>
         </div>`).join("") : `<div class="empty">Nothing here yet. Open an item list on cozy.markets and press “+ Items on this page”, or type an ID.</div>`;
       $("#nfCount").textContent = `${rows.length} shown`;
+      $("#selCount").textContent = `${selected.size} selected`;
       $("#pageCount").textContent = `${itemsOnThisPage().length} item links on this page`;
       $("#scan").textContent = selected.size ? `Scan ${selected.size} selected` : "Scan selected";
-      fillCats();
+      fillCats(); renderPresets();
     }
 
     $("#nf").value = prefs.nameFilter || "";
@@ -620,6 +805,7 @@
     $("#cat").addEventListener("change", (e) => { prefs.filter = e.target.value; savePrefs(); render(); });
     $("#sort").addEventListener("change", (e) => { prefs.sort = e.target.value; savePrefs(); render(); });
     $("#favs").addEventListener("change", (e) => { prefs.favsOnly = e.target.checked; savePrefs(); render(); });
+    $("#gender").addEventListener("change", (e) => { prefs.gender = e.target.value; savePrefs(); $("#hGender").value = prefs.gender; render(); });
 
     $("#list").addEventListener("click", async (e) => {
       const fav = e.target.closest("[data-fav]");
@@ -714,13 +900,49 @@
       render(); status(`${selected.size} item(s) not scanned in the last 24 hours selected.`);
     });
 
+    // One found listing, with everything needed to walk to it: price, how long ago, where (channel, room, map), who and the shop name.
+    const whereOf = (r) => [r.channel != null ? `Ch ${r.channel}` : null, r.room != null ? `Room ${r.room}` : null, r.map_name].filter(Boolean).join(" · ");
+    const hitHtml = ({ name, lvl, href, r, line }) => `
+      <div class="hit" role="listitem">
+        <div class="hit__top"><b class="price">${fmt(r.price)}</b><span class="name" title="${esc(name)}">${esc(name)}${lvl != null ? ` <span class="meta">Lv ${lvl}</span>` : ""}</span>${href ? `<a href="${esc(href)}">open</a>` : ""}</div>
+        ${line ? `<div class="meta">${line}</div>` : ""}
+        <div class="meta">🕒 ${r.listed_at ? "listed " + esc(ago(r.listed_at)) : "listing time unknown"} · 📍 ${esc(whereOf(r) || "place unknown")}</div>
+        <div class="meta">👤 ${r.shop ? esc(r.shop) : "seller unknown"}${r.shop_title ? ` · 🏪 “${esc(r.shop_title)}”` : ""}</div>
+      </div>`;
+    // After "Scan selected": the cheapest listing of every scanned item, cheapest against its usual price first.
+    const FRESH_MS = 30 * 60000;
+    function renderCheap(found, scanned = found.length) {
+      $("#cheapCard").hidden = false;
+      if (!found.length) { $("#cheapMeta").textContent = "last 30 min"; $("#cheapList").innerHTML = '<div class="empty">Nothing listed in the last 30 minutes for these ' + scanned + ' items. Older listings are usually already taken.</div>'; return; }
+      found.sort((a, b) => (a.ratio ?? 9) - (b.ratio ?? 9));
+      const n = found.filter((f) => f.ratio != null && f.ratio < 0.7).length;
+      $("#cheapMeta").textContent = `last 30 min · ${found.length} of ${scanned} items have one · ${n} under 70% of usual`;
+      $("#cheapList").innerHTML = found.map((f) => hitHtml({ name: f.name, href: `https://cozy.markets/items/${f.id}`, r: f.r, line: `${f.ratio != null ? `<span class="chip ${f.ratio < 0.7 ? "good" : ""}">${Math.round(f.ratio * 100)}% of usual ${fmt(f.usual)}</span> · ` : ""}${f.count} listings` })).join("");
+    }
+
     // Scan: name and category from the item page, listings for the last 24 h, then the hub.
     function setBusy(busy) {
       $("#scan").disabled = busy; $("#capture").disabled = busy; $("#prog").classList.toggle("hidden", !busy);
     }
-    $("#scan").addEventListener("click", async () => {
-      const ids = [...selected];
+    // icons the hub does not have yet are read from the site's own icon address and saved to the hub (the web apps show them)
+    async function uploadMissingIcons(ids) {
+      try {
+        const missing = new Set((await getHub("/api/icons/missing?limit=3000")).ids);
+        for (const id of ids.filter((x) => missing.has(x))) {
+          try {
+            await gate();
+            const blob = await (await fetch(`/api/icons/${id}.png`, { credentials: "same-origin" })).blob();
+            const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
+            await sendToHub(`/api/icons/${id}`, { data_base64: b64, source_url: `https://cozy.markets/api/icons/${id}.png` });
+          } catch { /* an icon is optional */ }
+        }
+      } catch { /* hub off */ }
+    }
+    let scanning = false;
+    async function runScan(ids) {
       if (!ids.length) return status("Tick at least one item first.", "warn");
+      if (scanning) return status("A scan is already running.", "warn");
+      scanning = true;
       setBusy(true);
       const out = [];
       const cheap = [];
@@ -737,21 +959,25 @@
           Object.assign(it, { name: page.item_name, category: it.category || page.category, last_scanned: new Date().toISOString(), lowest: lows.length ? Math.min(...lows) : null, listings: rows.length });
           if (!catalog.some((x) => x.id === id)) catalog.push(it);
           it.usual = usualOf(page) ?? it.usual ?? null;
-          if (it.usual && lows.length && Math.min(...lows) < it.usual * 0.7) cheap.push(`${it.name}: ${fmt(Math.min(...lows))} (usual ${fmt(it.usual)})`);
+          const fresh = rows.filter((r) => Number.isFinite(r.price) && r.price > 0 && r.listed_at && Date.now() - Date.parse(r.listed_at) <= FRESH_MS);   // older than this is already sniped
+          const cheapest = fresh.sort((a, b) => a.price - b.price)[0];
+          if (cheapest) cheap.push({ id, name: it.name, r: cheapest, usual: it.usual, ratio: it.usual ? cheapest.price / it.usual : null, count: rows.length });
           out.push({ ...page, category: it.category, listings_window: "24 hours", captured_listings: rows.length, captured_at: new Date().toISOString(), listings: rows });
           prog.value = out.length;
           await sleep(DELAY_MS);
         }
         await save();
         selected.clear();
-        $("#alerts").textContent = cheap.length ? ["Cheap now (under 70% of usual):", ...cheap].join("\n") : "";
-        $("#alerts").className = cheap.length ? "status ok" : "status";
+        renderCheap(cheap, out.length);
         render();
         const payload = { format: "msclassic-market-v3", source: location.hostname, window: "24 hours", window_seconds: WINDOW_SECONDS, captured_at: new Date().toISOString(), items: out };
         const listings = out.reduce((a, b) => a + b.listings.length, 0);
         try {
           const res = await sendToHub("/api/ingest", payload);
           status(`Saved to the hub: ${out.length} item(s), ${listings} listings (${res.saved.length} files).`, "ok");
+          await uploadMissingIcons(out.map((o) => o.item_id).filter(Boolean));
+          let sold = 0; for (const o of out) { try { status(`History: ${o.item_name}`); sold += await captureHistory(o.item_id); } catch { /* history is optional */ } }
+          status(`Saved to the hub: ${out.length} item(s), ${listings} listings, ${sold} sales seen.`, "ok");
         } catch (hubErr) {
           const stamp = new Date().toISOString().replace(/[:.]/g, "-");
           download(out.length === 1 ? `cozy-${out[0].item_id}-${slug(out[0].item_name)}-24h-${stamp}.json` : `cozy-scan-${out.length}-items-24h-${stamp}.json`, JSON.stringify(payload, null, 2));
@@ -761,9 +987,11 @@
         status(`Stopped: ${err.message}. Items finished before this are kept.`, "bad");
         await save(); render();
       } finally {
+        scanning = false;
         setBusy(false);
       }
-    });
+    }
+    $("#scan").addEventListener("click", () => runScan([...selected]));
 
     // Learning: save this page (HTML, scripts, styles) and the network and click log to the hub.
     $("#capture").addEventListener("click", async () => {
@@ -773,10 +1001,14 @@
           ...[...document.scripts].map((s) => ({ kind: "script", src: s.src || null, inline: s.src ? null : s.textContent.length })),
           ...[...document.querySelectorAll('link[rel="stylesheet"],link[rel="modulepreload"],link[rel="preload"]')].map((l) => ({ kind: l.rel, href: l.href })),
         ];
+        // everything the page loaded (scripts and stylesheets, from the browser's own cache) and its visible text: more than a screenshot could show
+        const sources = [];
+        const urls = [...new Set([...document.scripts].map((s) => s.src).filter(Boolean).concat([...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href)))].filter((u) => u.startsWith(location.origin));
+        for (const u of urls.slice(0, 60)) { try { const r = await fetch(u, { credentials: "same-origin" }); if (!r.ok) continue; const t = await r.text(); if (t.length < 4e6) sources.push({ url: u, kind: u.split("?")[0].endsWith(".css") ? "style" : "script", text: t }); } catch { /* cross-origin or gone */ } }
         const net = await getKey(NET_KEY, netBuffer);
         const res = await sendToHub("/api/research/capture", {
           site: location.hostname, url: location.href, title: document.title, reason: "manual",
-          html: "<!doctype html>\n" + document.documentElement.outerHTML, net, resources,
+          html: "<!doctype html>\n" + document.documentElement.outerHTML, net, resources, sources, text: document.body ? document.body.innerText : "",
         });
         status(`Captured this page for learning: ${res.saved}`, "ok");
       } catch (err) {
@@ -786,71 +1018,128 @@
       }
     });
 
-    // ---- Hunt: scan every item of the list you are viewing, keep it all, find the cheapest with a stat ----
+    // ---- Hunt: scan the items you describe (type, class, level, name), keep it all, find the cheapest with the stats you set ----
     // Uses the same data the site's list and item pages use, one request at a time at least 100 ms apart (4 items in flight).
+    // The site's own filters are used to build the lists: sub (type), job (Thief / Any), lvl (10-level bracket) and q (name),
+    // so it reads exactly what the page shows for https://cozy.markets/items?cat=Equip&sub=Bottom&job=Thief&lvl=30&q=Emerald.
     // Everything read is saved to the hub (listings with stats and listing time, item levels, base stats, ranges, icons),
     // so every app can use it, and the numbers above can be changed and applied to the saved scan without scanning again.
     let hunt = null; // { items: [{ id, name, lvl, sub, rows }], windowSec, scannedAt, params }
     const hs = (t, k) => { $("#hStatus").textContent = t; $("#hStatus").className = "status " + (k || ""); };
-    const pageParams = () => {
+    const STATS = [["luk", "LUK"], ["dex", "DEX"], ["str", "STR"], ["int", "INT"], ["watk", "W.ATT"], ["matk", "M.ATT"], ["wdef", "W.DEF"], ["mdef", "M.DEF"], ["critDamage", "Crit damage"], ["critRate", "Crit rate"], ["acc", "Accuracy"], ["avoid", "Avoid"], ["speed", "Speed"], ["jump", "Jump"], ["hp", "HP"], ["mp", "MP"]];
+    const SUBS = ["", "Hat", "Top", "Bottom", "Overall", "Shoes", "Gloves", "Cape", "Earring", "Shield", "Claw", "Dagger", "One-Handed Sword", "One-Handed Blunt Weapon", "One-Handed Axe", "Two-Handed Sword", "Two-Handed Axe", "Two-Handed Blunt Weapon", "Polearm", "Spear", "Bow", "Crossbow", "Wand", "Staff"];
+    const hf = (prefs.hunt = Object.assign({ sub: "Bottom", job: "Thief", lvMin: "", lvMax: "", name: "", match: "all", stats: [{ stat: "luk", min: 1 }] }, prefs.hunt || {}));
+    if (!Array.isArray(hf.stats) || !hf.stats.length) hf.stats = [{ stat: "luk", min: 1 }];
+    const saveHunt = () => savePrefs();
+    $("#hSub").innerHTML = SUBS.map((s) => `<option value="${esc(s)}">${esc(s || "All equip")}</option>`).join("");
+    function drawHuntForm() {
+      $("#hGender").value = prefs.gender || "any"; $("#hSub").value = hf.sub; $("#hJob").value = hf.job; $("#hLvMin").value = hf.lvMin; $("#hLvMax").value = hf.lvMax; $("#hName").value = hf.name; $("#hMatch").value = hf.match;
+      $("#hStats").innerHTML = hf.stats.map((r, i) => `<div class="srow" data-i="${i}">
+        <select data-f="stat" aria-label="Stat ${i + 1}">${STATS.map(([k, l]) => `<option value="${k}"${k === r.stat ? " selected" : ""}>${l}</option>`).join("")}</select>
+        <label class="meta">at least +<input data-f="min" type="number" min="0" step="1" value="${r.min}" aria-label="Minimum ${i + 1}"></label>
+        <button type="button" data-rm="${i}" title="Remove this stat" aria-label="Remove stat ${i + 1}"${hf.stats.length < 2 ? " disabled" : ""}>−</button>
+        <button type="button" data-add="${i}" title="Add another stat" aria-label="Add a stat">+</button></div>`).join("");
+      $("#hList").textContent = huntSummary();
+    }
+    // The list pages this hunt reads: one per class and per 10-level bracket (the site's lvl filter is a bracket start, 50 = 50 and up).
+    function huntParams() {
+      const jobs = hf.job === "Both" ? ["Thief", "Any"] : [hf.job];
+      const lo = Number(hf.lvMin) || 0, hi = Number(hf.lvMax) || 0;
+      const brackets = hi || lo ? Array.from({ length: Math.min(5, Math.floor(Math.min(hi || 250, 50) / 10)) - Math.min(5, Math.floor(lo / 10)) + 1 }, (_, k) => Math.min(5, Math.floor(lo / 10)) * 10 + k * 10) : [null];
+      const out = [];
+      for (const job of jobs) for (const lvl of brackets) out.push({ cat: "Equip", ...(hf.sub ? { sub: hf.sub } : {}), job, ...(lvl != null ? { lvl: String(lvl) } : {}), ...(hf.name.trim() ? { q: hf.name.trim() } : {}) });
+      return out;
+    }
+    function huntSummary() {
+      const n = huntParams().length;
+      return `${hf.sub || "All equip"} · ${hf.job === "Both" ? "Thief + Any class" : hf.job === "Any" ? "any class" : "Thief"}${hf.lvMin || hf.lvMax ? ` · Lv ${hf.lvMin || 0}–${hf.lvMax || "∞"}` : ""}${hf.name.trim() ? ` · “${hf.name.trim()}”` : ""} (${n} list page${n === 1 ? "" : "s"} on the site)`;
+    }
+    $("#hStats").addEventListener("click", (e) => {
+      const add = e.target.closest("[data-add]"), rm = e.target.closest("[data-rm]");
+      if (add) hf.stats.splice(Number(add.dataset.add) + 1, 0, { stat: STATS.find(([k]) => !hf.stats.some((r) => r.stat === k))?.[0] || "luk", min: 1 });
+      else if (rm && hf.stats.length > 1) hf.stats.splice(Number(rm.dataset.rm), 1);
+      else return;
+      saveHunt(); drawHuntForm(); renderHunt();
+    });
+    $("#hStats").addEventListener("change", (e) => {
+      const row = e.target.closest("[data-i]"), f = e.target.dataset.f; if (!row || !f) return;
+      hf.stats[Number(row.dataset.i)][f] = f === "min" ? Number(e.target.value) || 0 : e.target.value;
+      saveHunt(); renderHunt();
+    });
+    for (const [id, key] of [["#hSub", "sub"], ["#hJob", "job"], ["#hLvMin", "lvMin"], ["#hLvMax", "lvMax"], ["#hName", "name"], ["#hMatch", "match"]]) $(id).addEventListener("change", (e) => { hf[key] = e.target.value; saveHunt(); $("#hList").textContent = huntSummary(); renderHunt(); });
+    $("#hFromPage").addEventListener("click", () => {
       const u = new URL(location.href);
-      const p = {};
-      for (const k of ["cat", "job", "sub", "crate"]) if (u.searchParams.get(k)) p[k] = u.searchParams.get(k);
-      return p;
-    };
-    const describe = (p) => [p.cat, p.sub, p.job && p.job !== "Any" ? p.job : "any job", p.crate].filter(Boolean).join(" · ");
-    $("#hList").textContent = location.pathname === "/items" ? describe(pageParams()) : "open an item list first";
+      if (location.pathname !== "/items") return hs("Open an item list on cozy.markets first (for example Items → Equip → Bottom).", "warn");
+      const sub = u.searchParams.get("sub") || "", job = u.searchParams.get("job") || "Thief", lvl = u.searchParams.get("lvl");
+      Object.assign(hf, { sub: SUBS.includes(sub) ? sub : "", job: job === "Any" || job === "Thief" ? job : "Thief", name: u.searchParams.get("q") || "" });
+      if (lvl != null && lvl !== "") { hf.lvMin = Number(lvl); hf.lvMax = Number(lvl) >= 50 ? "" : Number(lvl) + 9; }
+      saveHunt(); drawHuntForm(); hs("Filled from this page's list.", "ok");
+    });
+    $("#hGender").addEventListener("change", (e) => { prefs.gender = e.target.value; savePrefs(); $("#gender").value = prefs.gender; render(); renderHunt(); });
+    drawHuntForm();
 
     function renderHunt() {
       if (!hunt) { $("#hResults").innerHTML = ""; return; }
-      const stat = $("#hStat").value, min = Number($("#hMin").value) || 0, maxLvl = Number($("#hLvl").value);
-      const winMs = Number($("#hWin").value) * 1000, sort = $("#hSort").value;
+      const rules = hf.stats.filter((r) => r.stat), winMs = Number($("#hWin").value) * 1000, sort = $("#hSort").value;
+      const lo = Number(hf.lvMin) || 0, hi = Number(hf.lvMax) || 0;
       const cutoff = Date.now() - winMs;
       const hits = [];
       let noStat = 0;
       for (const it of hunt.items) {
-        if (Number.isFinite(it.lvl) && Number.isFinite(maxLvl) && maxLvl > 0 && it.lvl > maxLvl) continue;
+        if (Number.isFinite(it.lvl) && ((hi && it.lvl > hi) || (lo && it.lvl < lo))) continue;
+        { const g = genderOfId(it.game_id ?? catalog.find((c) => c.id === it.id)?.game_id); if (g && (prefs.gender || "any") !== "any" && g !== prefs.gender) continue; }
         for (const r of it.rows) {
           if (r.listed_at && Date.parse(r.listed_at) < cutoff) continue;
-          const v = r.stats ? r.stats[stat] : undefined;
-          if (!Number.isFinite(v)) { noStat++; continue; }
-          if (v >= min) hits.push({ it, r, v });
+          const vals = rules.map((x) => (r.stats ? r.stats[x.stat] : undefined));
+          const ok = rules.map((x, i) => Number.isFinite(vals[i]) && vals[i] >= x.min);
+          if (!vals.some(Number.isFinite)) { noStat++; continue; }
+          if (!rules.length || (hf.match === "any" ? ok.some(Boolean) : ok.every(Boolean))) hits.push({ it, r, vals, total: vals.reduce((a, v) => a + (Number.isFinite(v) ? v : 0), 0) });
         }
       }
       if (sort === "price") hits.sort((a, b) => a.r.price - b.r.price);
-      if (sort === "stat") hits.sort((a, b) => b.v - a.v || a.r.price - b.r.price);
+      if (sort === "stat") hits.sort((a, b) => b.total - a.total || a.r.price - b.r.price);
       if (sort === "newest") hits.sort((a, b) => Date.parse(b.r.listed_at || 0) - Date.parse(a.r.listed_at || 0) || a.r.price - b.r.price);
-      const q = new URLSearchParams(hunt.params).toString();
-      $("#hResults").innerHTML = hits.length ? hits.slice(0, 100).map(({ it, r, v }) => `
-        <div class="item" role="listitem">
-          <span></span><span></span>
-          <div style="min-width:0"><div class="name">${esc(it.name)} <span class="meta">Lv ${it.lvl ?? "?"}</span></div>
-            <div class="meta"><b>${r.price.toLocaleString("en-US")}</b> · ${esc(stat)} +${v} · ${r.slots ?? "?"} slots left${r.listed_at ? " · listed " + esc(ago(r.listed_at)) : ""}${r.qty > 1 ? " · ×" + r.qty : ""}</div></div>
-          <a href="https://cozy.markets/items/${it.id}?${esc(q)}" style="color:var(--accent)">open</a>
-        </div>`).join("") : `<div class="empty">No listing with ${esc(stat)} ≥ +${min} in the last ${winMs / 60000} min. Lower the number or widen the time.</div>`;
+      const label = (x) => STATS.find(([k]) => k === x.stat)?.[1] || x.stat;
+      $("#hResults").innerHTML = hits.length ? hits.slice(0, 100).map(({ it, r, vals }) => hitHtml({ name: it.name, lvl: it.lvl ?? "?", href: `https://cozy.markets/items/${it.id}`, r, line: `${rules.map((x, i) => Number.isFinite(vals[i]) ? `<span class="chip ${vals[i] >= x.min ? "good" : ""}">${esc(label(x))} +${vals[i]}</span>` : "").join(" ")} ${r.slots ?? "?"} slots left${r.qty > 1 ? " · ×" + r.qty : ""}` })).join("") : `<div class="empty">No listing with ${rules.map((x) => `${esc(label(x))} ≥ +${x.min}`).join(hf.match === "any" ? " or " : " and ")} in the last ${winMs / 60000} min. Lower the numbers or widen the time.</div>`;
       const scannedWin = hunt.windowSec / 60;
-      hs(`${hits.length} match(es) · ${hunt.items.length} items scanned (last ${scannedWin} min, ${ago(hunt.scannedAt)})${noStat ? ` · ${noStat} listings do not show ${stat}` : ""}${winMs / 60000 > scannedWin ? " · widen the scan window to see older listings: scan again" : ""}`, hits.length ? "ok" : "warn");
+      hs(`${hits.length} match(es) · ${hunt.items.length} items scanned (last ${scannedWin} min, ${ago(hunt.scannedAt)})${noStat ? ` · ${noStat} listings show none of these stats` : ""}${winMs / 60000 > scannedWin ? " · widen the scan window to see older listings: scan again" : ""}`, hits.length ? "ok" : "warn");
     }
     $("#hAgain").addEventListener("click", () => {
-      if (!hunt) return hs("Nothing scanned yet: press Scan this list first.", "warn");
+      if (!hunt) return hs("Nothing scanned yet: press Scan these items first.", "warn");
       renderHunt();
     });
-    for (const id of ["#hStat", "#hMin", "#hLvl", "#hWin", "#hSort"]) $(id).addEventListener("change", renderHunt);
+    for (const id of ["#hWin", "#hSort"]) $(id).addEventListener("change", renderHunt);
 
     $("#hGo").addEventListener("click", async () => {
-      const base = pageParams();
-      if (location.pathname !== "/items" || !base.cat) return hs("Open an item list first, for example cozy.markets/items?cat=Equip&sub=Earring.", "warn");
+      const lists = huntParams();
       const windowSec = Number($("#hWin").value);
+      const base = lists[0];
+      const lo = Number(hf.lvMin) || 0, hi = Number(hf.lvMax) || 0;
       setBusy(true);
       $("#hProg").classList.remove("hidden");
       try {
-        // 1) the list (also the thief-only list when this one is "Any job")
-        const lists = [base];
-        if ($("#hThief").checked && (!base.job || base.job === "Any")) lists.push({ ...base, job: "Thief" });
+        // 1) the lists, exactly as the site's own filters build them
         const found = new Map();
-        for (const p of lists) for (const row of await listItems(p, (t) => hs(t))) found.set(row.id, row);
-        const maxLvl = Number($("#hLvl").value);
-        const items = [...found.values()].filter((x) => !(Number.isFinite(x.lvl) && maxLvl > 0 && x.lvl > maxLvl));
+        let li = 0;
+        for (const p of lists) { li++; for (const row of await listItems(p, (t) => hs(`List ${li}/${lists.length}: ${t}`))) found.set(row.id, row); }
+        let items = [...found.values()].filter((x) => !(Number.isFinite(x.lvl) && ((hi && x.lvl > hi) || (lo && x.lvl < lo))));   // gender is applied below, once every item's game id is known
+        // Gender: the game id of the item says who can wear it. Look it up for every item when it is not known yet (one small request each,
+        // remembered), so a female top never slips through when you chose male.
+        const want = prefs.gender || "any";
+        if (want !== "any") {
+          const gids = await getKey("msc.gid.v1", {});
+          let n = 0;
+          for (const x of items) {
+            const c = catalog.find((q) => q.id === x.id);
+            let gid = c?.game_id ?? gids[x.id];
+            if (gid == null) { hs(`Checking who can wear it ${++n}: ${x.name}`); try { gid = (await itemDetail(x.id)).game_id; } catch { /* unknown stays unknown */ } }
+            if (gid != null) { gids[x.id] = gid; if (c) c.game_id = gid; }
+            x.game_id = gid ?? null;
+          }
+          await setKey("msc.gid.v1", gids);
+          items = items.filter((x) => { const g = genderOfId(x.game_id); return !g || g === want; });
+        }
+        if (!items.length) { hs("No items match this type, class, level and name on the site.", "warn"); return; }
         const prog = $("#hProg"); prog.max = items.length; prog.value = 0;
         hunt = { items: [], windowSec, scannedAt: new Date().toISOString(), params: base };
 
@@ -858,7 +1147,7 @@
         let done = 0;
         await pool(items, 4, async (row) => {
           const rows = await captureListings(row.id, () => {}, windowSec);
-          hunt.items.push({ id: row.id, name: row.name, lvl: row.lvl, sub: row.sub, cat: row.cat, usual: row.fm, rows, list: row });
+          hunt.items.push({ id: row.id, name: row.name, game_id: row.game_id ?? null, lvl: row.lvl, sub: row.sub, cat: row.cat, usual: row.fm, rows, list: row });
           prog.value = ++done;
           hs(`Scanning ${done}/${items.length}: ${row.name}`);
         });
@@ -869,11 +1158,11 @@
         let saved = "saved to the hub";
         try {
           await sendToHub("/api/ingest", {
-            format: "msclassic-market-v3", source: "cozy.markets", window: label, window_seconds: windowSec, captured_at: stamp, filter: { list: base, max_level: maxLvl || null },
+            format: "msclassic-market-v3", source: "cozy.markets", window: label, window_seconds: windowSec, captured_at: stamp, filter: { lists, max_level: hi || null },
             items: hunt.items.map((h) => ({ item_id: h.id, item_name: h.name, category: null, site_category: h.cat, site_sub: h.sub, level: h.lvl, listings: h.rows })),
           });
           await sendToHub("/api/price-points", {
-            source: "cozy.markets", captured_at: stamp, context: { ...{ category: base.cat, sub: base.sub, job: base.job, crate: base.crate }, url: location.href, complete: true },
+            source: "cozy.markets", captured_at: stamp, context: { ...{ category: base.cat, sub: base.sub, job: base.job, crate: base.crate }, url: location.href, complete: !hf.name.trim() && !lo && !hi },
             points: hunt.items.map((h) => ({ id: h.id, name: h.name, usual: h.list.fm ?? null, listed: h.list.count ?? null, sold: h.list.sold ?? null, trend: h.list.trend7 != null ? Math.round(h.list.trend7 * 1000) / 10 : null, last_seen: h.list.last_at ? ago(new Date(h.list.last_at * 1000).toISOString()) : null, icon: `https://cozy.markets/api/icons/${h.id}.png` })),
           });
           // item data (base stats, level, ranges, game id) once per item per week
@@ -944,7 +1233,7 @@
       } catch (err) { status(`Data gaps need the hub (${err.message}).`, "bad"); }
     });
 
-    render();
+    render(); showTab(prefs.tab || TABS[0]?.[0]);
   }
 
   // ================= Jobs, passive reading and the app bridge =================
@@ -1120,20 +1409,89 @@
   // Passive reading: what a list page shows is saved to the hub as you browse it (no extra requests).
   let lastSig = "";
   let passiveTimer = null;
-  async function passiveSave() {
-    if (!/cozy\.markets$/.test(location.hostname) || location.pathname !== "/items") return;
+  // meso.watch: only the table you have open is read (its robots.txt forbids crawling, so nothing is requested).
+  // It has no item ids; the hub matches by name, so the same item gets prices from both sites.
+  function readMesoRows() {
+    const tbl = document.querySelector("table");
+    if (!tbl) return [];
+    const heads = [...tbl.querySelectorAll("thead th")].map((th) => th.textContent.replace(/[◆▲▼]/g, "").trim().toLowerCase());
+    const col = (name) => heads.findIndex((h) => h.startsWith(name));
+    const iT = col("typical"), iS = col("sales"), iTr = col("trend");
+    if (iT < 0) return [];
+    const out = [];
+    for (const tr of tbl.querySelectorAll("tbody tr")) {
+      const c = [...tr.children];
+      const cell = c[0];
+      if (!cell) continue;
+      const nameEl = cell.querySelector("a, b, strong, [class*=name]");
+      const name = clean(nameEl ? nameEl.textContent : cell.textContent).replace(/(Cash Shop|Scam watch|⚠).*$/i, "").trim();
+      const usual = parseMesos(c[iT] && c[iT].textContent);
+      if (!name || usual == null) continue;
+      out.push({ name, usual, sold: iS >= 0 ? parseCount(c[iS] && c[iS].textContent) : null, trend: iTr >= 0 ? parsePct(c[iTr] && c[iTr].textContent) : null, last_seen: null });
+    }
+    return out;
+  }
+  // meso.watch data the page loaded for you (whole list at once, no scrolling needed). Found by shape, not by a fixed address.
+  const pick = (o, keys) => { for (const k of keys) if (o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" ? parseMesos(v) : null);
+  function biggestRows(j, depth = 0) {
+    let best = [];
+    if (Array.isArray(j)) { if (j.length > best.length && j.some((x) => x && typeof x === "object" && !Array.isArray(x))) best = j; for (const x of j.slice(0, 3)) { const s = depth < 3 ? biggestRows(x, depth + 1) : []; if (s.length > best.length) best = s; } }
+    else if (j && typeof j === "object" && depth < 4) for (const v of Object.values(j)) { const s = biggestRows(v, depth + 1); if (s.length > best.length) best = s; }
+    return best;
+  }
+  const mesoSeen = new Set();
+  window.addEventListener("message", async (e) => {
+    if (e.source !== window || !e.data || !e.data.__mscdata || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
     if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
-    const rows = readListRows();
-    const sig = location.search + "|" + rows.map((r) => `${r.id}:${r.usual}`).join(",");
+    const readRow = (r) => {
+      if (!r || typeof r !== "object") return null;
+      const name = pick(r, ["name", "item", "item_name", "itemName", "title"]);
+      const usual = num(pick(r, ["price", "typical", "typical_price", "typicalPrice", "usual", "median", "med", "fm"]));
+      if (typeof name !== "string" || usual == null) return null;
+      const h = Array.isArray(r.history) ? r.history.filter((p) => p && Number.isFinite(p.median)) : [];
+      const trend = h.length >= 2 && h[0].median > 0 ? Math.round(((h[h.length - 1].median - h[0].median) / h[0].median) * 100) : num(pick(r, ["trend7", "trend_7d", "trend", "week"]));
+      return { name: clean(name), usual, sold: num(pick(r, ["sold", "sales", "count", "n"])), trend, last_seen: typeof r.lastSold === "string" ? r.lastSold : null };
+    };
+    // every list in the file; the one whose rows read best is the item table (a file can also hold a longer list of sales)
+    let arr = [], pts = [];
+    const scan = (j, d = 0) => {
+      if (Array.isArray(j)) { if (j.length >= 5) { const p = j.map(readRow).filter(Boolean); if (p.length > pts.length) { arr = j; pts = p; } } if (d < 3) for (const x of j.slice(0, 2)) scan(x, d + 1); }
+      else if (j && typeof j === "object" && d < 4) for (const v of Object.values(j)) scan(v, d + 1);
+    };
+    scan(e.data.json);
+    if (!arr.length) arr = biggestRows(e.data.json);
+    if (arr.length < 5) return;
+    const path = (() => { try { return new URL(e.data.url).pathname; } catch { return String(e.data.url); } })();
+    log("info", `meso.watch data ${path}: ${arr.length} rows, ${pts.length} readable (fields: ${Object.keys(arr[0] || {}).join(", ").slice(0, 160)})`);
+    if (!mesoSeen.has(path)) { mesoSeen.add(path); try { await sendToHub("/api/research/capture", { site: "meso.watch", url: e.data.url, title: "data sample", reason: "meso-data", html: JSON.stringify(arr.slice(0, 40), null, 1), net: [], resources: [] }); } catch { /* hub off */ } }
+    if (!pts.length) return;
+    try {
+      const res = await sendToHub("/api/price-points", { source: "meso.watch", captured_at: new Date().toISOString(), context: { url: location.href, complete: pts.length >= 200 }, points: pts });
+      document.dispatchEvent(new CustomEvent("msc-meso-saved", { detail: { names: pts.map((x) => x.name) } }));
+      banner(`MSClassic: ${res.saved} meso.watch prices saved from what the page loaded${res.unmatched ? ` (${res.unmatched} not matched to a known item)` : ""}.`, { kind: "ok" }); setTimeout(hideBanner, 3000);
+    } catch { /* hub off */ }
+  });
+
+  async function passiveSave() {
+    const meso = /(^|\.)meso\.watch$/.test(location.hostname);
+    const cozy = /cozy\.markets$/.test(location.hostname) && location.pathname === "/items";
+    if (!meso && !cozy) return;
+    if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
+    const rows = meso ? readMesoRows() : readListRows();
+    const source = meso ? "meso.watch" : "cozy.markets";
+    const sig = location.pathname + location.search + "|" + rows.map((r) => `${r.id ?? r.name}:${r.usual}`).join(",");
     if (!rows.length || sig === lastSig) return;
     lastSig = sig;
     const p = listParams();
     try {
-      await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: new Date().toISOString(), context: { category: p.cat ?? null, sub: p.sub ?? null, job: p.job ?? null, crate: p.crate ?? null, url: location.href, complete: false }, points: rows });
+      const res = await sendToHub("/api/price-points", { source, captured_at: new Date().toISOString(), context: { category: p.cat ?? null, sub: p.sub ?? null, job: p.job ?? null, crate: p.crate ?? null, url: location.href, complete: false }, points: rows });
+      if (meso) document.dispatchEvent(new CustomEvent("msc-meso-saved", { detail: { names: rows.map((r) => r.name) } }));
+      if (meso) { banner(`MSClassic: ${res.saved} meso.watch prices saved${res.unmatched ? ` (${res.unmatched} not matched to a known item)` : ""}.`, { kind: "ok" }); setTimeout(hideBanner, 2500); }
     } catch { /* hub off */ }
   }
   function startPassive() {
-    const kick = () => { clearTimeout(passiveTimer); passiveTimer = setTimeout(passiveSave, 1800); };
+    const kick = () => { clearTimeout(passiveTimer); passiveTimer = setTimeout(passiveSave, /meso\.watch$/.test(location.hostname) ? 120 : 1800); };
     new MutationObserver(kick).observe(document.documentElement, { childList: true, subtree: true });
     kick();
   }

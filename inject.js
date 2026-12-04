@@ -6,6 +6,10 @@
   const abs = (u) => { try { return new URL(String(u), location.href).href; } catch { return String(u); } };
   const post = (rec) => window.postMessage({ __msc: true, rec: { ...rec, at: Date.now(), page: location.pathname + location.search } }, "*");
 
+  // meso.watch only: the JSON the page itself loads for you is handed to the extension (no extra request is made).
+  const MESO = /(^|\.)meso\.watch$/.test(location.hostname);
+  const share = (url, text) => { if (!MESO || !text || text.length > 12e6) return; try { window.postMessage({ __mscdata: true, url, json: JSON.parse(text) }, "*"); } catch { /* not JSON */ } };
+
   const realFetch = window.fetch;
   window.fetch = function (input, init) {
     const url = abs(typeof input === "string" ? input : input && input.url);
@@ -13,6 +17,7 @@
     const t0 = performance.now();
     return realFetch.apply(this, arguments).then((resp) => {
       post({ type: "fetch", method, url, status: resp.status, ms: Math.round(performance.now() - t0) });
+      if (MESO && resp.ok) { try { resp.clone().text().then((t) => share(url, t)).catch(() => {}); } catch { /* ignore */ } }
       return resp;
     }, (err) => {
       post({ type: "fetch", method, url, error: String(err && err.message || err) });
@@ -31,6 +36,7 @@
     const t0 = performance.now();
     this.addEventListener("loadend", () => {
       post({ type: "xhr", method: info.method, url: info.url, status: this.status, ms: Math.round(performance.now() - t0) });
+      if (MESO && this.status === 200 && (this.responseType === "" || this.responseType === "text")) share(info.url, this.responseText);
     });
     return send.apply(this, arguments);
   };
