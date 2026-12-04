@@ -1572,6 +1572,23 @@
     // every tab: click it and keep what it shows
     const tabs = [...document.querySelectorAll('[role="tab"]:not(#msc-status *)')].slice(0, 30), seen = [];
     for (let i = 0; i < tabs.length; i++) { try { tabs[i].click(); await sleep(350); seen.push("## Tab: " + (tabs[i].textContent || "").trim() + NL + (document.querySelector("main") || document.body).innerText); onStep(`Read tab ${i + 1} of ${tabs.length}: ${(tabs[i].textContent || "").trim().slice(0, 30)}`); } catch { /* skip */ } }
+    // every choice of a drop-down (e.g. the beauty periods): open it, pick each option, read the page and its tabs
+    for (const trig of [...document.querySelectorAll('[role="combobox"], [data-slot="select-trigger"]')].filter((x) => !x.closest("#msc-status")).slice(0, 4)) {
+      try {
+        trig.click(); await sleep(350);
+        const n = document.querySelectorAll('[role="option"]').length;
+        for (let i = 0; i < Math.min(n, 12); i++) {
+          if (!document.querySelectorAll('[role="option"]')[i]) { trig.click(); await sleep(350); }
+          const opt = document.querySelectorAll('[role="option"]')[i]; if (!opt) continue;
+          const label = (opt.innerText || "").replace(/\s+/g, " ").trim();
+          opt.click(); await sleep(600);
+          let txt = "## Choice: " + label + NL + (document.querySelector("main") || document.body).innerText;
+          for (const tb of [...document.querySelectorAll('button')].filter((b) => /^(Hair|Face)$/.test((b.textContent || "").trim()))) { tb.click(); await sleep(250); txt += NL + (document.querySelector("main") || document.body).innerText; }
+          seen.push(txt); onStep(`Read choice ${i + 1} of ${n}: ${label.slice(0, 40)}`);
+          if (i < n - 1) { trig.click(); await sleep(350); }
+        }
+      } catch { /* skip this drop-down */ }
+    }
     return { opened, tabText: seen.join(NL) };
   }
 
