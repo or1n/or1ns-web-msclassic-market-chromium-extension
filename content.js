@@ -1455,7 +1455,8 @@
   const mesoSeen = new Set();
   window.addEventListener("message", async (e) => {
     if (e.source === window && e.data && e.data.__mscdata && location.hostname === "meowdb.com") {      // meowdb price history: handed to the hub as it is, the hub files it per world (Windia only)
-      try { await sendToHub("/api/meowdb/api-capture", { url: e.data.url, page: location.href, json: e.data.json }); statusBar.log("Price history data of this item sent to the hub"); } catch { /* hub off */ }
+      if (/item-price-history/.test(e.data.url)) return;      // the page's own chart call may be a short range: the full history is fetched below (fullHistory)
+      try { await sendToHub("/api/meowdb/api-capture", { url: e.data.url, page: location.href, json: e.data.json }); } catch { /* hub off */ }
       return;
     }
     if (e.source !== window || !e.data || !e.data.__mscdata || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
@@ -1512,11 +1513,31 @@
     kick();
   }
 
+  // The whole price history (days=all: every day since launch, available while you are signed in to meowdb) of the item page you have open, for the world your account is on.
+  // Only Windia is kept: when the account is on another world nothing is sent. The page's own buttons (1d..ALL) are not touched.
+  async function fullHistory() {
+    const id = (location.pathname.match(/\/item-db\/(\d+)/) || [])[1]; if (!id) return;
+    try {
+      const wr = await fetch("/msclassic/api/me/market-world", { credentials: "include" });
+      const wt = wr.ok ? await wr.text() : "";
+      if (/zenith/i.test(wt) && !/windia/i.test(wt)) { statusBar.log("Account is on Zenith: price history skipped (Windia only)"); return; }
+      const world = /windia/i.test(wt) ? "Windia" : null;
+      const r = await fetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=all&interval=day&source=split`, { credentials: "include" });
+      if (!r.ok) return;
+      const json = await r.json();
+      const name = (document.querySelector("h1") || {}).textContent;
+      const res = await sendToHub("/api/meowdb/api-capture", { url: r.url, page: location.href, json, name: name ? name.trim() : null, world });
+      const first = json.points && json.points[0] && json.points[0].day;
+      statusBar.log(`Price history ${first || "?"} to today: ${res.filed || 0} days filed${res.item_found ? "" : " (item not in the hub list yet)"}`);
+    } catch { /* hub off or not signed in */ }
+  }
+
   // meowdb item pages you open: the card is saved to the hub (stats, requirements, icon).
   async function autoCard() {
     if (!/meowdb\.com$/.test(location.hostname) || !/\/item-db\/\d+/.test(location.pathname)) return;
     if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
     await sleep(1800);
+    await fullHistory();
     try {
       const res = await sendToHub("/api/meowdb/card", { html: "<!doctype html>\n" + document.documentElement.outerHTML, url: location.href });
       banner(`MSClassic: saved item card ${res.name || res.item_id} to the hub.`, { kind: "ok" });
