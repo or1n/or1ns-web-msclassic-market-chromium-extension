@@ -235,7 +235,14 @@
     for (let attempt = 1; ; attempt++) {
       await gate();
       const t0 = performance.now();
-      const resp = await fetch(url, { credentials: "same-origin" });
+      let resp;
+      try { resp = await fetch(url, { credentials: "same-origin" }); }
+      catch (e) {
+        // the request never got an answer (site down, blocked, offline, or a challenge page): say so, wait and try again
+        log("error", `GET ${url.split("?")[0]} got no answer (${e.message}). Page title: "${document.title}", online: ${navigator.onLine}, attempt ${attempt} of ${tries}`);
+        if (attempt < tries) { await sleep(Math.min(3000 * attempt, 12000)); continue; }
+        throw new Error(`${location.hostname} did not answer (network error or blocked). Open ${location.origin} in this tab and check it loads, then try again.`);
+      }
       log(resp.ok ? "info" : "warn", `GET ${url.split("?")[0]} -> ${resp.status} (${Math.round(performance.now() - t0)} ms)`);
       if (resp.ok) { extraDelay = Math.max(0, extraDelay - 5); return resp.json(); }
       if ((resp.status === 429 || resp.status === 503) && attempt < tries) {
@@ -1002,6 +1009,7 @@
     const p = job.params || {};
     ctl.paused = false; ctl.stopped = false; jobBanner = true;
     openConsole(true); log("info", `job ${job.id} (${job.kind}) started`);
+    log("info", `page: "${document.title}" (${document.readyState}), ${location.host}, online: ${navigator.onLine}`);
     const progress = (t) => {
       log("info", t);
       const label = ctl.stopped ? "stopping…" : ctl.paused ? "paused" : t;
