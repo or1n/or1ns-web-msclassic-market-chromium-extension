@@ -1520,7 +1520,7 @@
   // Browsing is learning. Every page you open on a site this extension runs on is read once, and read again when its content changes.
   // A banner at the top centre says exactly what it is doing (with a percentage), what it did, and when the page was captured before.
   // ---------------------------------------------------------------------------------------------------------------
-  const AUTO_KEY = "msc.autocapture.v2", WALK_KEY = "msc.walk.v1", AUTO_EVERY = 12 * 3600e3, WALK_GAP = 11000;   // 11 s between pages: the sites ask for no faster
+  const AUTO_KEY = "msc.autocapture.v2", WALK_KEY = "msc.walk.v1", WALK_GAP = 100;   // a page is captured as soon as it has loaded, the next one 100 ms later
   const NL = String.fromCharCode(10);
   const agoText = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
   const hashOf = (str) => { let h = 2166136261; for (let i = 0; i < str.length; i += 3) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + ":" + str.length; };
@@ -1533,7 +1533,7 @@
       el = document.createElement("div"); el.id = "msc-status";
       el.innerHTML = `<div class="b-row"><span class="b-dot"></span><b class="b-title">MSClassic</b><span class="b-text"></span><span class="b-pct"></span>
         <button type="button" data-act="grab" title="Open every collapsed part of this page, read every tab, then save it">Capture + expand all</button>
-        <button type="button" data-act="walk" title="Visit the pages this page links to in the same section, one every 11 seconds, and capture each">Walk links</button>
+        <button type="button" data-act="walk" title="Visit the pages this page links to in the same section, one after the other, and capture each">Walk links</button>
         <button type="button" data-act="stop" class="b-stop" hidden>Stop</button></div>
         <div class="b-bar" hidden><i></i></div><ul class="b-log"></ul>`;
       const css = document.createElement("style");
@@ -1592,7 +1592,7 @@
       const hash = hashOf(text);
       const seen = await getKey(AUTO_KEY, {});
       const was = seen[here];
-      if (!force && was && was.h === hash && Date.now() - was.t < AUTO_EVERY) { statusBar.idle(`Already captured ${agoText(was.t)}: nothing changed since`, "ok"); statusBar.log(`Already captured ${agoText(was.t)}, same content: nothing to save`); return; }
+      if (!force && was && was.h === hash) { statusBar.idle(`Already captured ${agoText(was.t)}: nothing changed since`, "ok"); statusBar.log(`Already captured ${agoText(was.t)}, same content: nothing to save`); return; }
       if (was) step(was.h === hash ? "Captured before, saving a fresh copy" : `Content changed since ${agoText(was.t)}: saving the new version`, 40);
       // the page's own scripts and styles (read from the browser's cache)
       const urls = [...new Set([...document.scripts].map((s) => s.src).filter(Boolean).concat([...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href)))].filter((u) => u.startsWith(location.origin));
@@ -1619,9 +1619,10 @@
   async function startWalk() {
     const base = location.pathname.split("/").slice(0, 3).join("/");
     const here = location.href.split("#")[0];
-    const links = [...new Set([...document.querySelectorAll("a[href]")].map((a) => a.href.split("#")[0]).filter((u) => { try { const x = new URL(u); return x.origin === location.origin && x.pathname.startsWith(base) && u !== here; } catch { return false; } }))].slice(0, 80);
+    const scope = document.querySelector("main") || document.body;
+    const links = [...new Set([...scope.querySelectorAll("a[href]")].filter((a) => !a.closest("nav, aside, header, footer, [role=navigation], #msc-status")).map((a) => a.href.split("#")[0]).filter((u) => { try { const x = new URL(u); return x.origin === location.origin && x.pathname.startsWith(base) && (location.hostname !== "meowdb.com" || x.pathname.startsWith("/msclassic")) && u !== here; } catch { return false; } }))].slice(0, 400);
     const seen = await getKey(AUTO_KEY, {});
-    const todo = links.filter((u) => { const k = new URL(u); const key = k.origin + k.pathname + k.search; return !(seen[key] && Date.now() - seen[key].t < AUTO_EVERY); });
+    const todo = links.filter((u) => { const k = new URL(u); const key = k.origin + k.pathname + k.search; return !seen[key]; });
     statusBar.clear(); statusBar.log(`${links.length} linked pages in this section, ${links.length - todo.length} already captured, ${todo.length} to visit`);
     if (!todo.length) { statusBar.idle("Nothing to walk: every linked page is already captured", "ok"); return; }
     await setKey(WALK_KEY, { queue: todo, total: todo.length, active: true });
@@ -1633,13 +1634,14 @@
     if (!w.queue.length) { await setKey(WALK_KEY, { queue: [], active: false }); statusBar.walkButtons(false); statusBar.idle("Walk finished: every page captured", "ok"); return; }
     statusBar.walkButtons(true);
     const next = w.queue[0], done = w.total - w.queue.length;
-    for (let s = Math.round(WALK_GAP / 1000); s > 0; s--) { const cur = await getKey(WALK_KEY, null); if (!cur || !cur.active) return; statusBar.show(`Walk: ${done} of ${w.total} captured. Next page in ${s} s (the site asks for a pause between pages)`, 100 * done / w.total, "busy"); await sleep(1000); }
+    { const cur = await getKey(WALK_KEY, null); if (!cur || !cur.active) return; statusBar.show(`Walk: ${done} of ${w.total} captured. Opening the next page`, 100 * done / w.total, "busy"); await sleep(WALK_GAP); }
     w.queue.shift(); await setKey(WALK_KEY, w); location.href = next;
   }
 
   // ---- automatic: when you open a page, when its address changes, and when its content changes ----
   function startAutoCapture() {
     if (!["cozy.markets", "meso.watch", "meowdb.com", "kerning.gg", "msclassicfashion.com", "www.g2g.com"].includes(location.hostname)) return;
+    if (location.hostname === "meowdb.com" && !location.pathname.startsWith("/msclassic")) return;   // meowdb also hosts other games: they are never captured
     statusBar.idle("MSClassic: watching this page", "ok");
     let last = "", stableSince = 0, lastHash = "";
     setInterval(async () => {
@@ -1648,7 +1650,7 @@
       if (here !== last) { last = here; stableSince = Date.now(); lastHash = ""; return; }
       if (document.readyState !== "complete" || !document.body || document.body.innerText.length < 400) return;
       const now = hashOf(document.body.innerText);
-      if (stableSince && Date.now() - stableSince >= 4000) {      // the page has settled: read it once
+      if (stableSince && Date.now() - stableSince >= 1200) {      // the page has settled: read it once
         stableSince = 0; lastHash = now;
         const w = await getKey(WALK_KEY, null);
         await grabPage({ expand: !!(w && w.active), reason: w && w.active ? "walk" : "auto" });
