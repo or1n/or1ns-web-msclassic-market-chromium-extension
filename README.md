@@ -1,11 +1,34 @@
 # MSClassic Market Export (Chrome extension)
 
-Reads the public market pages you browse (cozy.markets, meso.watch, meowdb, g2g) with your own browser session and sends what it reads to the
-local MSClassic hub (`http://127.0.0.1:8770`). Nothing leaves your PC.
+> Reads the public market and database pages you browse (cozy.markets, meso.watch, meowdb) with your own browser session and sends them to the local hub. Nothing leaves your PC.
 
-- Items tab: lists (presets), scan selected items, cheapest listing from the last 30 minutes with seller, shop, channel and room.
-- Hunt tab: type / class / gender / level / name filters, several stats at once, scans the site's own lists.
-- History: every scan saves the market numbers and the sales seen (who sold, shop, channel, room, price, time).
-- Capture page: saves the page's HTML, visible text, network calls, scripts and styles to the hub for study.
+Part of [or1n's web hub](https://github.com/or1n/or1ns-web-hub) · repo `or1ns-web-hub-msclassic-market-extension` · tool
 
-Private data is never in this repository: it only holds the code that reads and sends it.
+## What it does
+
+- Items and Hunt tabs: scan listings, presets, multi-stat hunt, history capture (sales and market snapshots).
+- Automatic capture: every page you open on those sites is saved once every 12 hours; the "Capture this page" button also saves scripts and styles.
+- Reads meowdb item cards and the site's category lists into the hub.
+
+## Run
+
+Chrome: `chrome://extensions`, Developer mode, Load unpacked, pick this folder. Start the hub first.
+
+## Built with
+
+Manifest V3, plain JavaScript.
+
+## Related repos
+
+| Repo | Relation |
+| --- | --- |
+| [or1ns-web-hub](https://github.com/or1n/or1ns-web-hub) | umbrella: links every repo as a submodule |
+| [or1ns-web-hub-msclassic-hub](https://github.com/or1n/or1ns-web-hub-msclassic-hub) | used by this repo |
+
+## Data and privacy
+
+This repo holds methods (code, algorithms, parsers, tests) and game data. Personal data (saved profiles, holdings, databases, raw captures of other sites) stays on the PC and is never committed.
+
+## Saving changes
+
+From the umbrella repo: `node scripts/sync.mjs "what changed"` checks only the changed files, runs the tests, refuses private-looking files, commits and pushes.
