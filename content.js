@@ -1454,6 +1454,10 @@
   }
   const mesoSeen = new Set();
   window.addEventListener("message", async (e) => {
+    if (e.source === window && e.data && e.data.__mscdata && location.hostname === "meowdb.com") {      // meowdb price history: handed to the hub as it is, the hub files it per world (Windia only)
+      try { await sendToHub("/api/meowdb/api-capture", { url: e.data.url, page: location.href, json: e.data.json }); statusBar.log("Price history data of this item sent to the hub"); } catch { /* hub off */ }
+      return;
+    }
     if (e.source !== window || !e.data || !e.data.__mscdata || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
     if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
     const readRow = (r) => {

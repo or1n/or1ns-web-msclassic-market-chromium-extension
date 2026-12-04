@@ -8,7 +8,9 @@
 
   // meso.watch only: the JSON the page itself loads for you is handed to the extension (no extra request is made).
   const MESO = /(^|\.)meso\.watch$/.test(location.hostname);
-  const share = (url, text) => { if (!MESO || !text || text.length > 12e6) return; try { window.postMessage({ __mscdata: true, url, json: JSON.parse(text) }, "*"); } catch { /* not JSON */ } };
+  // meowdb: the price history and market summary JSON of an item page (the page asks for it itself; nothing extra is requested)
+  const MEOW = /(^|\.)meowdb\.com$/.test(location.hostname), MEOW_API = /[/]msclassic[/]api[/](item-price-history|item-market-summary)/;
+  const share = (url, text) => { if (!(MESO || (MEOW && MEOW_API.test(url))) || !text || text.length > 12e6) return; try { window.postMessage({ __mscdata: true, url, json: JSON.parse(text) }, "*"); } catch { /* not JSON */ } };
 
   const realFetch = window.fetch;
   window.fetch = function (input, init) {
@@ -17,7 +19,7 @@
     const t0 = performance.now();
     return realFetch.apply(this, arguments).then((resp) => {
       post({ type: "fetch", method, url, status: resp.status, ms: Math.round(performance.now() - t0) });
-      if (MESO && resp.ok) { try { resp.clone().text().then((t) => share(url, t)).catch(() => {}); } catch { /* ignore */ } }
+      if ((MESO || (MEOW && MEOW_API.test(url))) && resp.ok) { try { resp.clone().text().then((t) => share(url, t)).catch(() => {}); } catch { /* ignore */ } }
       return resp;
     }, (err) => {
       post({ type: "fetch", method, url, error: String(err && err.message || err) });
