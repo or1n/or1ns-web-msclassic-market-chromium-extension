@@ -605,6 +605,7 @@
                   <label class="field">Listed within <select id="hWin" aria-label="Listed within">
                     <option value="1800">30 min</option><option value="3600" selected>1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option>
                   </select></label>
+                  <label class="field">Slots left <select id="hSlots" aria-label="Upgrade slots left"><option value="">any</option><option value="clean">clean (all slots free)</option><option value="1">at least 1</option><option value="2">at least 2</option><option value="3">at least 3</option><option value="4">at least 4</option><option value="5">at least 5</option><option value="6">at least 6</option><option value="7">at least 7</option></select></label>
                   <label class="field">Sort <select id="hSort" aria-label="Sort">
                     <option value="price">Cheapest first</option><option value="newest">Newest first</option><option value="stat">Highest stats first</option>
                   </select></label>
@@ -1037,7 +1038,7 @@
     const saveHunt = () => savePrefs();
     $("#hSub").innerHTML = SUBS.map((s) => `<option value="${esc(s)}">${esc(s || "All equip")}</option>`).join("");
     function drawHuntForm() {
-      $("#hGender").value = prefs.gender || "any"; $("#hSub").value = hf.sub; $("#hJob").value = hf.job; $("#hLvMin").value = hf.lvMin; $("#hLvMax").value = hf.lvMax; $("#hName").value = hf.name; $("#hMatch").value = hf.match;
+      $("#hGender").value = prefs.gender || "any"; $("#hSub").value = hf.sub; $("#hJob").value = hf.job; $("#hLvMin").value = hf.lvMin; $("#hLvMax").value = hf.lvMax; $("#hName").value = hf.name; $("#hMatch").value = hf.match; $("#hSlots").value = hf.slots || "";
       $("#hStats").innerHTML = hf.stats.map((r, i) => `<div class="srow" data-i="${i}">
         <select data-f="stat" aria-label="Stat ${i + 1}">${STATS.map(([k, l]) => `<option value="${k}"${k === r.stat ? " selected" : ""}>${l}</option>`).join("")}</select>
         <label class="meta">at least +<input data-f="min" type="number" min="0" step="1" value="${r.min}" aria-label="Minimum ${i + 1}"></label>
@@ -1070,7 +1071,7 @@
       hf.stats[Number(row.dataset.i)][f] = f === "min" ? Number(e.target.value) || 0 : e.target.value;
       saveHunt(); renderHunt();
     });
-    for (const [id, key] of [["#hSub", "sub"], ["#hJob", "job"], ["#hLvMin", "lvMin"], ["#hLvMax", "lvMax"], ["#hName", "name"], ["#hMatch", "match"]]) $(id).addEventListener("change", (e) => { hf[key] = e.target.value; saveHunt(); $("#hList").textContent = huntSummary(); renderHunt(); });
+    for (const [id, key] of [["#hSub", "sub"], ["#hJob", "job"], ["#hLvMin", "lvMin"], ["#hLvMax", "lvMax"], ["#hName", "name"], ["#hMatch", "match"], ["#hSlots", "slots"]]) $(id).addEventListener("change", (e) => { hf[key] = e.target.value; saveHunt(); $("#hList").textContent = huntSummary(); renderHunt(); });
     $("#hFromPage").addEventListener("click", () => {
       const u = new URL(location.href);
       if (location.pathname !== "/items") return hs("Open an item list on cozy.markets first (for example Items → Equip → Bottom).", "warn");
@@ -1092,8 +1093,10 @@
       for (const it of hunt.items) {
         if (Number.isFinite(it.lvl) && ((hi && it.lvl > hi) || (lo && it.lvl < lo))) continue;
         { const g = genderOfId(it.game_id ?? catalog.find((c) => c.id === it.id)?.game_id); if (g && (prefs.gender || "any") !== "any" && g !== prefs.gender) continue; }
+        const maxSlots = Math.max(0, ...it.rows.map((x) => (Number.isFinite(x.slots) ? x.slots : 0)));   // the most slots any listing of this item has = its clean state
         for (const r of it.rows) {
           if (r.listed_at && Date.parse(r.listed_at) < cutoff) continue;
+          if (hf.slots === "clean" ? r.slots !== maxSlots : hf.slots ? !(r.slots >= Number(hf.slots)) : false) continue;
           const vals = rules.map((x) => (r.stats ? r.stats[x.stat] : undefined));
           const ok = rules.map((x, i) => Number.isFinite(vals[i]) && vals[i] >= x.min);
           if (!vals.some(Number.isFinite)) { noStat++; continue; }
@@ -1537,17 +1540,19 @@
         <button type="button" data-act="walk" title="Visit the pages this page links to in the same section, one after the other, and capture each">Walk links</button>
         ${location.hostname === "meowdb.com" ? '<button type="button" data-act="crate" title="Capture the meowdb page (price history included) of every item of one cash shop crate">Crate prices</button>' : ""}
         <button type="button" data-act="stop" class="b-stop" hidden>Stop</button></div>
+        ${location.hostname === "meowdb.com" ? '<div class="b-crate"><span>Crate:</span><select data-crate-sel aria-label="Cash shop crate"><option>loading the crates…</option></select><button type="button" data-act="crate-go" title="Capture the meowdb page of every item of this crate (price history included)">Scan this crate</button></div>' : ""}
         <div class="b-bar" hidden><i></i></div><ul class="b-log"></ul>`;
       const css = document.createElement("style");
       css.textContent = `#msc-status{position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:2147483646;width:min(720px,calc(100vw - 24px));font:13px/1.35 system-ui,sans-serif;color:#e8ecf2;background:#1a1f29f2;border:1px solid #3b4657;border-radius:10px;box-shadow:0 8px 28px #0008;padding:6px 10px;backdrop-filter:blur(6px)}
         #msc-status .b-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap} #msc-status .b-dot{width:9px;height:9px;border-radius:50%;background:#7a8699;flex:none} #msc-statusBar.is-busy .b-dot{background:#f2b01e;animation:mscp 1s infinite} #msc-statusBar.is-ok .b-dot{background:#4cc38a} #msc-statusBar.is-bad .b-dot{background:#ff6b6b}
         #msc-status .b-text{flex:1;min-width:8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #msc-status .b-pct{font-variant-numeric:tabular-nums;color:#f2b01e;font-weight:700}
         #msc-status button{font:inherit;font-size:12px;color:#e8ecf2;background:#2a3140;border:1px solid #3b4657;border-radius:6px;padding:2px 8px;cursor:pointer} #msc-status button:hover{border-color:#f2b01e}
-        #msc-status .b-bar{height:5px;margin-top:5px;background:#2a3140;border-radius:3px;overflow:hidden} #msc-status .b-bar i{display:block;height:100%;width:0;background:#f2b01e;transition:width .15s}
+        #msc-status .b-crate{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:12px} #msc-status .b-crate select{flex:1;min-width:0;font:inherit;font-size:12px;color:#e8ecf2;background:#2a3140;border:1px solid #3b4657;border-radius:6px;padding:2px 6px} #msc-status .b-bar{height:5px;margin-top:5px;background:#2a3140;border-radius:3px;overflow:hidden} #msc-status .b-bar i{display:block;height:100%;width:0;background:#f2b01e;transition:width .15s}
         #msc-status .b-log{list-style:none;margin:5px 0 0;padding:0;max-height:8.5em;overflow:auto;color:#aab4c3;font-size:12px} #msc-status .b-log li::before{content:"✓ ";color:#4cc38a} #msc-status .b-log li.is-bad::before{content:"✕ ";color:#ff6b6b}
         @keyframes mscp{50%{opacity:.35}}`;
       document.documentElement.append(css, el);
-      el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "crate") crateWalk(); else if (b.dataset.act === "stop") stopWalk(); });
+      if (location.hostname === "meowdb.com") hubCall("/api/crate-queue", "GET").then((r) => { const sel = el.querySelector("[data-crate-sel]"); if (!sel) return; if (!r.ok) { sel.innerHTML = "<option value=\"\">the hub has no crate list yet</option>"; return; } sel.innerHTML = r.json.crates.map((c) => `<option value="${c.i}">${c.crate} · period ${c.period ?? "-"} · ${String(c.start).slice(0, 10)} · ${c.items} items</option>`).join(""); }).catch(() => {});
+      el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "crate" || b.dataset.act === "crate-go") crateWalk(b.dataset.act === "crate-go" ? el.querySelector("[data-crate-sel]").value : null); else if (b.dataset.act === "stop") stopWalk(); });
     };
     const q = (s) => el && el.querySelector(s);
     return {
@@ -1649,14 +1654,10 @@
     statusBar.walkButtons(true); await grabPage({ expand: true, reason: "walk", force: false }); walkNext();
   }
   // One cash shop crate at a time: the hub lists the meowdb page of each of its items; every page is captured (its price chart goes to the hub, which files it as daily prices)
-  async function crateWalk() {
+  async function crateWalk(index) {
     try {
-      const list = await hubCall("/api/crate-queue", "GET");
-      if (!list.ok) throw new Error("the hub has no crate list yet");
-      const crates = list.json.crates;
-      const pick = window.prompt("Which crate? Type its number:" + NL + crates.map((c, i) => `${i + 1}: ${c.crate} (period ${c.period ?? "-"}, ${String(c.start).slice(0, 10)}, ${c.items} items)`).join(NL), "1");
-      const n = Number(pick); if (!n || n < 1 || n > crates.length) return;
-      const q = await hubCall("/api/crate-queue?i=" + crates[n - 1].i, "GET");
+      if (index == null || index === "") throw new Error("pick a crate in the list first");
+      const q = await hubCall("/api/crate-queue?i=" + Number(index), "GET");
       if (!q.ok || !q.json.urls.length) throw new Error("no item pages known for this crate yet: capture meowdb.com/msclassic/item-db/all first");
       statusBar.clear(); statusBar.log(`${q.json.crate}: ${q.json.urls.length} item pages to capture${q.json.missing.length ? `, ${q.json.missing.length} items without a meowdb page yet` : ""}`);
       await setKey(WALK_KEY, { queue: q.json.urls.slice(1), total: q.json.urls.length, active: true });
