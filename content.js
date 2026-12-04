@@ -1585,8 +1585,8 @@
         #msc-status .b-log{list-style:none;margin:5px 0 0;padding:0;max-height:8.5em;overflow:auto;color:#aab4c3;font-size:12px} #msc-status .b-log li::before{content:"✓ ";color:#4cc38a} #msc-status .b-log li.is-bad::before{content:"✕ ";color:#ff6b6b}
         @keyframes mscp{50%{opacity:.35}}`;
       document.documentElement.append(css, el);
-      if (location.hostname === "meowdb.com") hubCall("/api/crate-queue", "GET").then((r) => { const sel = el.querySelector("[data-crate-sel]"); if (!sel) return; if (!r.ok) { sel.innerHTML = "<option value=\"\">the hub has no crate list yet</option>"; return; } sel.innerHTML = r.json.crates.map((c) => `<option value="${c.i}">${c.crate} · period ${c.period ?? "-"} · ${String(c.start).slice(0, 10)} · ${c.items} items</option>`).join(""); }).catch(() => {});
-      el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "crate" || b.dataset.act === "crate-go") crateWalk(b.dataset.act === "crate-go" ? el.querySelector("[data-crate-sel]").value : null); else if (b.dataset.act === "stop") stopWalk(); });
+      if (location.hostname === "meowdb.com") (fillCrates = () => hubCall("/api/crate-queue", "GET").then((r) => { const sel = el.querySelector("[data-crate-sel]"); if (!sel) return; if (!r.ok) { sel.innerHTML = "<option value=\"\">the hub has no crate list yet</option>"; return; } sel.innerHTML = r.json.crates.map((c) => `<option value="${c.i}">${c.crate} · period ${c.period ?? "-"} · ${String(c.start).slice(0, 10)} · ${c.items} items · ${c.complete ? "DONE" : c.done ? `${c.done} done, ${c.todo} to do${c.missing ? `, ${c.missing} no page` : ""}` : "MISSING"}</option>`).join(""); }).catch(() => {}))();
+      el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "crate" || b.dataset.act === "crate-go") crateWalk(b.dataset.act === "crate-go" ? el.querySelector("[data-crate-sel]").value : null, e.shiftKey); else if (b.dataset.act === "stop") stopWalk(); });
     };
     const q = (s) => el && el.querySelector(s);
     return {
@@ -1693,17 +1693,19 @@
   }
   // One cash shop crate at a time: the hub lists the meowdb page of each of its items; every page is captured (its price chart goes to the hub, which files it as daily prices)
   // One crate: the price history of every item is requested from this one page (4 at a time, no tabs opened), signed-in meowdb account, Windia only.
-  async function crateWalk(index) {
+  let fillCrates = () => {};
+  async function crateWalk(index, force) {
     try {
       if (index == null || index === "") throw new Error("pick a crate in the list first");
-      const q = await hubCall("/api/crate-queue?i=" + Number(index), "GET");
+      const q = await hubCall("/api/crate-queue?i=" + Number(index) + (force ? "&all=1" : ""), "GET");
+      if (q.ok && !q.json.urls.length && q.json.skipped) { statusBar.idle(`${q.json.crate}: already done (${q.json.skipped} items). Shift+click to scan again`, "ok"); return; }
       if (!q.ok || !q.json.urls.length) throw new Error("no item pages known for this crate yet: capture meowdb.com/msclassic/item-db/all first");
       const ids = q.json.urls.map((u) => u.split("item-db/")[1]).filter(Boolean);
-      statusBar.clear(); statusBar.log(`${q.json.crate}: price history of ${ids.length} items${q.json.missing.length ? `, ${q.json.missing.length} items without a meowdb page yet` : ""}`);
+      statusBar.clear(); statusBar.log(`${q.json.crate}: price history of ${ids.length} items${q.json.skipped ? ` (${q.json.skipped} already done, skipped)` : ""}${q.json.missing.length ? `, ${q.json.missing.length} items without a meowdb page yet` : ""}`);
       let next = 0, done = 0, filed = 0, empty = 0, stop = false;
       const worker = async () => { while (!stop && next < ids.length) { const id = ids[next++]; const r = await fullHistory(id, true); if (r && r.filed) filed++; else empty++; done++; statusBar.show(`History: ${done} of ${ids.length} items (${filed} filed)`, 100 * done / ids.length, "busy"); await sleep(250); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
-      statusBar.idle(`Crate done: ${filed} items filed, ${empty} not filed${empty && fullHistory.lastError ? ` (last problem: ${fullHistory.lastError})` : ""}`, empty ? "warn" : "ok");
+      statusBar.idle(`Crate done: ${filed} items filed, ${empty} not filed${empty && fullHistory.lastError ? ` (last problem: ${fullHistory.lastError})` : ""}`, empty ? "warn" : "ok"); fillCrates();
     } catch (err) { statusBar.show("Crate prices: " + err.message, null, "bad"); }
   }
   async function stopWalk() { await setKey(WALK_KEY, { queue: [], active: false }); statusBar.walkButtons(false); statusBar.idle("Walk stopped", "ok"); }
