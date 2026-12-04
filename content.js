@@ -1640,7 +1640,8 @@
 
   // ---- automatic: when you open a page, when its address changes, and when its content changes ----
   function startAutoCapture() {
-    if (!["cozy.markets", "meso.watch", "meowdb.com", "kerning.gg", "msclassicfashion.com", "www.g2g.com"].includes(location.hostname)) return;
+    if (!["cozy.markets", "meso.watch", "meowdb.com", "kerning.gg", "msclassicfashion.com", "www.g2g.com", "www.nexon.com"].includes(location.hostname)) return;
+    if (location.hostname === "www.nexon.com" && !location.pathname.startsWith("/maplestory")) return;   // only the MapleStory pages of nexon.com
     if (location.hostname === "meowdb.com" && !location.pathname.startsWith("/msclassic")) return;   // meowdb also hosts other games: they are never captured
     statusBar.idle("MSClassic: watching this page", "ok");
     let last = "", stableSince = 0, lastHash = "";
@@ -1669,7 +1670,7 @@
     startAutoCapture();
   }
 
-  const EXTRA_SITES = new Set(["kerning.gg", "msclassicfashion.com", "www.g2g.com"]);   // read and saved like the main sites, without the market panel
+  const EXTRA_SITES = new Set(["kerning.gg", "msclassicfashion.com", "www.g2g.com", "www.nexon.com"]);   // read and saved like the main sites, without the market panel
   const startAll = () => { if (EXTRA_SITES.has(location.hostname)) { startAutoCapture(); return; } startSiteFeatures(); initPanel(); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startAll);
   else startAll();
