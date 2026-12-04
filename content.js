@@ -1515,21 +1515,23 @@
 
   // The whole price history (days=all: every day since launch, available while you are signed in to meowdb) of the item page you have open, for the world your account is on.
   // Only Windia is kept: when the account is on another world nothing is sent. The page's own buttons (1d..ALL) are not touched.
-  async function fullHistory() {
-    const id = (location.pathname.match(/\/item-db\/(\d+)/) || [])[1]; if (!id) return;
+  let worldText = null;
+  async function fullHistory(givenId, quiet) {
+    const id = givenId || (location.pathname.match(/\/item-db\/(\d+)/) || [])[1]; if (!id) return null;
     try {
-      const wr = await fetch("/msclassic/api/me/market-world", { credentials: "include" });
-      const wt = wr.ok ? await wr.text() : "";
-      if (/zenith/i.test(wt) && !/windia/i.test(wt)) { statusBar.log("Account is on Zenith: price history skipped (Windia only)"); return; }
+      if (worldText === null) { const wr = await fetch("/msclassic/api/me/market-world", { credentials: "include" }); worldText = wr.ok ? await wr.text() : ""; }
+      const wt = worldText;
+      if (/zenith/i.test(wt) && !/windia/i.test(wt)) { if (!quiet) statusBar.log("Account is on Zenith: price history skipped (Windia only)"); return null; }
       const world = /windia/i.test(wt) ? "Windia" : null;
       const r = await fetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=all&interval=day&source=split`, { credentials: "include" });
-      if (!r.ok) return;
+      if (!r.ok) return null;
       const json = await r.json();
-      const name = (document.querySelector("h1") || {}).textContent;
+      const name = givenId ? null : (document.querySelector("h1") || {}).textContent;
       const res = await sendToHub("/api/meowdb/api-capture", { url: r.url, page: location.href, json, name: name ? name.trim() : null, world });
       const first = json.points && json.points[0] && json.points[0].day;
-      statusBar.log(`Price history ${first || "?"} to today: ${res.filed || 0} days filed${res.item_found ? "" : " (item not in the hub list yet)"}`);
-    } catch { /* hub off or not signed in */ }
+      if (!quiet) statusBar.log(`Price history ${first || "?"} to today: ${res.filed || 0} days filed${res.item_found ? "" : " (item not in the hub list yet)"}`);
+      return res;
+    } catch { return null; /* hub off or not signed in */ }
   }
 
   // meowdb item pages you open: the card is saved to the hub (stats, requirements, icon).
@@ -1683,14 +1685,18 @@
     statusBar.walkButtons(true); await grabPage({ expand: true, reason: "walk", force: false }); walkNext();
   }
   // One cash shop crate at a time: the hub lists the meowdb page of each of its items; every page is captured (its price chart goes to the hub, which files it as daily prices)
+  // One crate: the price history of every item is requested from this one page (4 at a time, no tabs opened), signed-in meowdb account, Windia only.
   async function crateWalk(index) {
     try {
       if (index == null || index === "") throw new Error("pick a crate in the list first");
       const q = await hubCall("/api/crate-queue?i=" + Number(index), "GET");
       if (!q.ok || !q.json.urls.length) throw new Error("no item pages known for this crate yet: capture meowdb.com/msclassic/item-db/all first");
-      statusBar.clear(); statusBar.log(`${q.json.crate}: ${q.json.urls.length} item pages to capture${q.json.missing.length ? `, ${q.json.missing.length} items without a meowdb page yet` : ""}`);
-      await setKey(WALK_KEY, { queue: q.json.urls.slice(1), total: q.json.urls.length, active: true });
-      location.href = q.json.urls[0];
+      const ids = q.json.urls.map((u) => u.split("item-db/")[1]).filter(Boolean);
+      statusBar.clear(); statusBar.log(`${q.json.crate}: price history of ${ids.length} items${q.json.missing.length ? `, ${q.json.missing.length} items without a meowdb page yet` : ""}`);
+      let next = 0, done = 0, filed = 0, empty = 0, stop = false;
+      const worker = async () => { while (!stop && next < ids.length) { const id = ids[next++]; const r = await fullHistory(id, true); if (r && r.filed) filed++; else empty++; done++; statusBar.show(`History: ${done} of ${ids.length} items (${filed} filed)`, 100 * done / ids.length, "busy"); await sleep(250); } };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      statusBar.idle(`Crate done: ${filed} items filed, ${empty} without history or not in the hub list`, empty && !filed ? "warn" : "ok");
     } catch (err) { statusBar.show("Crate prices: " + err.message, null, "bad"); }
   }
   async function stopWalk() { await setKey(WALK_KEY, { queue: [], active: false }); statusBar.walkButtons(false); statusBar.idle("Walk stopped", "ok"); }
