@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "Scan cozy.markets items (24 h), keep categories and scan times, read meowdb item cards you open, and send everything to the local MSClassic hub. Reloads itself when its files change.",
   "permissions": [
     "storage",
@@ -25,6 +25,9 @@
         "https://cozy.markets/*",
         "https://meso.watch/*",
         "https://meowdb.com/*",
+        "https://kerning.gg/*",
+        "https://msclassicfashion.com/*",
+        "https://www.g2g.com/*",
         "http://127.0.0.1/*",
         "http://localhost/*"
       ],
