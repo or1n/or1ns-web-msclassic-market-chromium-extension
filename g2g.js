@@ -2,6 +2,7 @@
 // Reads what the page shows (the first "Unit price" or "Price" with a currency), sends it to the local hub once per page view,
 // and finishes an app job (#msc-job=<id>) when one opened the page. One read per page, nothing else.
 (() => {
+  const hubPost = async (path, body) => { try { const r = await chrome.runtime.sendMessage({ type: "msc-hub", path, method: "POST", body }); if (r) return r; } catch { /* fall through */ } return { ok: false }; };
   if (!/maplestory-classic-world-mesos/.test(location.pathname)) return;
   const HUB = "http://127.0.0.1:8770";
   const q = new URLSearchParams(location.search);
@@ -17,8 +18,8 @@
     const v = read();
     if (!v && ++tries < 12) return setTimeout(tick, 1000);
     try {
-      if (v) await fetch(HUB + "/api/meso-prices", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: "g2g.com", server: (q.get("q") || "").toLowerCase(), sort: q.get("sort") || "", url: location.origin + location.pathname, ...v }) });
-      if (hash) await fetch(HUB + "/api/jobs/" + hash[1], { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(v ? { status: "done", progress: "done", result: { count: 1, ...v } } : { status: "failed", progress: "failed", result: { error: "no price found on the page" } }) });
+      if (v) await hubPost("/api/meso-prices", { source: "g2g.com", server: (q.get("q") || "").toLowerCase(), sort: q.get("sort") || "", url: location.origin + location.pathname, ...v });
+      if (hash) await hubPost("/api/jobs/" + hash[1], v ? { status: "done", progress: "done", result: { count: 1, ...v } } : { status: "failed", progress: "failed", result: { error: "no price found on the page" } });
     } catch { /* hub off */ }
   };
   setTimeout(tick, 2500);

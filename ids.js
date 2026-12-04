@@ -2,6 +2,7 @@
 // once a day (one request) while you browse, and keeps it in the local hub under that site's name, so one item can carry
 // every site's id. Nothing else is read here.
 (() => {
+  const hubPost = async (path, body) => { try { const r = await chrome.runtime.sendMessage({ type: "msc-hub", path, method: "POST", body }); if (r) return r; } catch { /* fall through */ } return { ok: false }; };
   const HUB = "http://127.0.0.1:8770";
   const host = location.hostname.replace(/^www\./, "");
   const SOURCES = {
@@ -27,7 +28,7 @@
       if (!resp.ok) return;
       const rows = src.parse(await resp.json()).filter((r) => r.id != null);
       if (!rows.length) return;
-      const out = await fetch(`${HUB}/api/external-ids`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: host, rows }) });
+      const out = await hubPost("/api/external-ids", { source: host, rows });
       if (out.ok) await chrome.storage.local.set({ [KEY]: Date.now() });
     } catch { /* hub off or site changed: try again next visit */ }
   })();

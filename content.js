@@ -329,17 +329,28 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
-  async function getHub(path) {
-    const resp = await fetch(`${HUB}${path}`, { cache: "no-store" });
-    if (!resp.ok) throw new Error(`hub answered HTTP ${resp.status}`);
-    return resp.json();
+  // One way to reach the hub: through the extension worker first (always allowed), directly only as a fallback.
+  async function hubCall(path, method = "GET", body) {
+    try {
+      const r = await chrome.runtime.sendMessage({ type: "msc-hub", path, method, body });
+      if (r) return r;
+    } catch { /* worker asleep or messaging unavailable: try directly */ }
+    try {
+      const resp = await fetch(HUB + path, { method, headers: { "Content-Type": "application/json" }, body: body !== undefined ? JSON.stringify(body) : undefined, cache: "no-store" });
+      let json = null; try { json = await resp.json(); } catch { /* no body */ }
+      return { ok: resp.ok, status: resp.status, json };
+    } catch (e) { return { ok: false, status: 0, error: String(e) }; }
   }
-
+  async function getHub(path) {
+    const r = await hubCall(path);
+    if (!r.ok) { log("error", `hub GET ${path} failed (${r.status || r.error || "no answer"}): is the hub running on 8770?`); throw new Error(`hub answered HTTP ${r.status}`); }
+    return r.json;
+  }
   async function sendToHub(path, body) {
-    const resp = await fetch(`${HUB}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    log(resp.ok ? "ok" : "error", `hub POST ${path} -> ${resp.status}`);
-    if (!resp.ok) throw new Error(`hub answered HTTP ${resp.status}`);
-    return resp.json();
+    const r = await hubCall(path, "POST", body);
+    log(r.ok ? "ok" : "error", `hub POST ${path} -> ${r.status || r.error || "no answer"}`);
+    if (!r.ok) throw new Error(`hub answered HTTP ${r.status}`);
+    return r.json;
   }
 
   // ---- learning: network log and clicks ----
