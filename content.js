@@ -1574,7 +1574,7 @@
         <button type="button" data-act="walk" title="Visit the pages this page links to in the same section, one after the other, and capture each">Walk links</button>
         ${location.hostname === "meowdb.com" ? '<button type="button" data-act="crate" title="Capture the meowdb page (price history included) of every item of one cash shop crate">Crate prices</button>' : ""}
         <button type="button" data-act="stop" class="b-stop" hidden>Stop</button></div>
-        ${location.hostname === "meowdb.com" ? '<div class="b-crate"><span>Crate:</span><select data-crate-sel aria-label="Cash shop crate"><option>loading the crates…</option></select><button type="button" data-act="crate-go" title="Capture the meowdb page of every item of this crate (price history included)">Scan this crate</button></div>' : ""}
+        ${location.hostname === "meowdb.com" ? '<div class="b-crate"><span>Crate:</span><select data-crate-sel aria-label="Cash shop crate"><option>loading the crates…</option></select><button type="button" data-act="crate-go" title="Capture the meowdb page of every item of this crate (price history included)">Scan this crate</button><button type="button" data-act="crate-all" title="Capture the price history of every item still missing, in every crate, one crate after another">Scan all missing</button></div>' : ""}
         <div class="b-bar" hidden><i></i></div><ul class="b-log"></ul>`;
       const css = document.createElement("style");
       css.textContent = `#msc-status{position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:2147483646;width:min(720px,calc(100vw - 24px));font:13px/1.35 system-ui,sans-serif;color:#e8ecf2;background:#1a1f29f2;border:1px solid #3b4657;border-radius:10px;box-shadow:0 8px 28px #0008;padding:6px 10px;backdrop-filter:blur(6px)}
@@ -1586,7 +1586,7 @@
         @keyframes mscp{50%{opacity:.35}}`;
       document.documentElement.append(css, el);
       if (location.hostname === "meowdb.com") (fillCrates = () => hubCall("/api/crate-queue", "GET").then((r) => { const sel = el.querySelector("[data-crate-sel]"); if (!sel) return; if (!r.ok) { sel.innerHTML = "<option value=\"\">the hub has no crate list yet</option>"; return; } sel.innerHTML = r.json.crates.map((c) => `<option value="${c.i}">${c.crate} · period ${c.period ?? "-"} · ${String(c.start).slice(0, 10)} · ${c.items} items · ${c.complete ? "DONE" : c.done ? `${c.done} done, ${c.todo} to do${c.missing ? `, ${c.missing} no page` : ""}` : "MISSING"}</option>`).join(""); }).catch(() => {}))();
-      el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "crate" || b.dataset.act === "crate-go") crateWalk(b.dataset.act === "crate-go" ? el.querySelector("[data-crate-sel]").value : null, e.shiftKey); else if (b.dataset.act === "stop") stopWalk(); });
+      el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "crate" || b.dataset.act === "crate-go") b.dataset.act === "crate-all" ? crateAll() : crateWalk(b.dataset.act === "crate-go" ? el.querySelector("[data-crate-sel]").value : null, e.shiftKey); else if (b.dataset.act === "stop") stopWalk(); });
     };
     const q = (s) => el && el.querySelector(s);
     return {
@@ -1694,6 +1694,15 @@
   // One cash shop crate at a time: the hub lists the meowdb page of each of its items; every page is captured (its price chart goes to the hub, which files it as daily prices)
   // One crate: the price history of every item is requested from this one page (4 at a time, no tabs opened), signed-in meowdb account, Windia only.
   let fillCrates = () => {};
+  // every crate that is not complete yet, one after another (finished items are skipped)
+  async function crateAll() {
+    const r = await hubCall("/api/crate-queue", "GET");
+    if (!r.ok) return statusBar.show("Scan all missing: the hub has no crate list yet", null, "bad");
+    const todo = r.json.crates.filter((c) => !c.complete && c.todo > 0);
+    if (!todo.length) return statusBar.idle("Every crate is DONE: nothing missing", "ok");
+    for (const [n, c] of todo.entries()) { statusBar.clear(); statusBar.log(`Crate ${n + 1} of ${todo.length}: ${c.crate}`); await crateWalk(c.i); await sleep(500); }
+    statusBar.idle(`All missing crate items scanned (${todo.length} crates)`, "ok");
+  }
   async function crateWalk(index, force) {
     try {
       if (index == null || index === "") throw new Error("pick a crate in the list first");
