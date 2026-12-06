@@ -412,16 +412,19 @@
   const STYLE = `
     :host { all: initial; }
     /* Same tokens as the web apps (web-apps/shared/design/tokens.css): square corners, gold accent, 4px grid. */
-    .panel { --bg:#1b1d21; --bg2:#22252b; --panel:#2a2e35; --panel2:#323740; --line:#3d434d; --fg:#e9ebef; --muted:#9aa2ae; --accent:#c8b476; --accent-fg:#1d1a10; --link:#87b1d7; --ok:#96c79c; --warn:#c7b073; --bad:#db9393;
+    .panel { --bg:#151718; --bg2:#1b1e20; --panel:#202325; --panel2:#272b2e; --line:#3a4048; --fg:#e6e3de; --muted:#9aa2ae; --accent:#f0952e; --accent-fg:#1a1206; --link:#87b1d7; --ok:#96c79c; --warn:#c7b073; --bad:#db9393;
       position:fixed; right:12px; bottom:12px; z-index:2147483647; width:min(420px, calc(100vw - 24px)); max-height:86vh; display:flex; flex-direction:column;
       background:var(--bg); color:var(--fg); border:1px solid var(--line); box-shadow:0 8px 24px rgba(0,0,0,.45);
       font:13px/1.4 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif; zoom:var(--scale,1); }
-    @media (prefers-color-scheme: light) { .panel.auto { --bg:#e7e9ec; --bg2:#dfe2e6; --panel:#f6f7f9; --panel2:#ebedf1; --line:#c7ccd4; --fg:#22262c; --muted:#5b6370; --accent:#8c7336; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); } }
-    .panel.light { --bg:#e7e9ec; --bg2:#dfe2e6; --panel:#f6f7f9; --panel2:#ebedf1; --line:#c7ccd4; --fg:#22262c; --muted:#5b6370; --accent:#8c7336; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); }
+    @media (prefers-color-scheme: light) { .panel.auto { --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); } }
+    .panel.light { --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); }
     header { display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--bg2); border-bottom:1px solid var(--line); }
     .brand { flex:1; min-width:0; }
     header h1 { font-size:14px; margin:0; letter-spacing:.02em; }
     header small { display:block; color:var(--muted); font-size:11px; }
+    .chips { display:flex; flex-wrap:wrap; gap:4px; } .chipbox { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border:1px solid var(--line); border-radius:99px; cursor:pointer; background:var(--panel); } .chipbox:has(input:checked) { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); } .chipbox input { accent-color:var(--accent); } .chipbox--any { border-style:dashed; }
+    .trash { background:transparent; border:1px solid var(--line); color:var(--fg); border-radius:6px; cursor:pointer; padding:2px 7px; } .trash:hover:not(:disabled) { border-color:#c44; color:#e66; } .trash:disabled { opacity:.35; cursor:default; }
+    .slotsrow { margin:4px 0; padding:6px 8px; border:1px solid var(--accent); border-radius:8px; background:color-mix(in srgb, var(--accent) 10%, transparent); } .slotsfield select { font-weight:700; }
     .body { overflow:auto; display:flex; flex-direction:column; min-height:0; flex:1; }
     .tabs { display:flex; gap:0; background:var(--bg2); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:1; }
     .tabs button { flex:1; background:none; border:0; border-bottom:2px solid transparent; color:var(--muted); padding:8px 6px; font-weight:600; min-height:0; }
@@ -582,11 +585,10 @@
               <div class="card">
                 <h2><span class="step">1</span> Which items <button id="hFromPage" class="mini" title="Copy type, class, level and name from the list open in this tab">Use this page's list</button></h2>
                 <div class="row">
+                  <label class="field">Kind <select id="hKind" aria-label="Weapons or clothes and gear"><option value="gear">Clothes and gear</option><option value="weapon">Weapons</option></select></label>
                   <label class="field">Type <select id="hSub" aria-label="Equip type"></select></label>
                   <label class="field">Gender <select id="hGender" aria-label="Gender of the item"><option value="any">Any</option><option value="male">Male</option><option value="female">Female</option></select></label>
-                  <label class="field">Class <select id="hJob" aria-label="Class the item is for">
-                    <option value="Thief">Thief only</option><option value="Any">Any class</option><option value="Both">Thief + Any class</option>
-                  </select></label>
+                  <div class="field grow jobs" id="hJobs" role="group" aria-label="Classes"><span>Class</span><div class="chips"><label class="chipbox"><input type="checkbox" data-job="Warrior"> Warrior</label><label class="chipbox"><input type="checkbox" data-job="Magician"> Mage</label><label class="chipbox"><input type="checkbox" data-job="Bowman"> Bowman</label><label class="chipbox"><input type="checkbox" data-job="Thief"> Thief</label><label class="chipbox"><input type="checkbox" data-job="Pirate"> Pirate</label><label class="chipbox chipbox--any" title="Gear any class can wear: hats, a work glove, earrings"><input type="checkbox" data-job="Any"> Any class</label></div></div>
                 </div>
                 <div class="row">
                   <label class="field">Level from<input id="hLvMin" type="number" min="0" max="250" step="1" placeholder="0" aria-label="Lowest item level"></label>
@@ -596,8 +598,9 @@
                 <p class="meta" id="hList"></p>
               </div>
               <div class="card">
-                <h2><span class="step">2</span> Stats it must have
+                <h2><span class="step">2</span> Stats it must have <button type="button" id="hAddStat" class="mini" title="Add another stat">+ Add stat</button>
                   <select id="hMatch" class="mini" aria-label="How the stats combine"><option value="all">all of these</option><option value="any">any of these</option></select></h2>
+                <div class="row slotsrow"><label class="field grow slotsfield">Upgrade slots <select id="hSlots" aria-label="Upgrade slots left"><option value="">any number</option><option value="clean">clean (all slots free)</option><option value="1">at least 1</option><option value="2">at least 2</option><option value="3">at least 3</option><option value="4">at least 4</option><option value="5">at least 5</option><option value="6">at least 6</option><option value="7">at least 7</option></select></label></div>
                 <div id="hStats"></div>
               </div>
               <div class="card">
@@ -606,7 +609,7 @@
                   <label class="field">Listed within <select id="hWin" aria-label="Listed within">
                     <option value="1800">30 min</option><option value="3600" selected>1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option>
                   </select></label>
-                  <label class="field">Slots left <select id="hSlots" aria-label="Upgrade slots left"><option value="">any</option><option value="clean">clean (all slots free)</option><option value="1">at least 1</option><option value="2">at least 2</option><option value="3">at least 3</option><option value="4">at least 4</option><option value="5">at least 5</option><option value="6">at least 6</option><option value="7">at least 7</option></select></label>
+                  
                   <label class="field">Sort <select id="hSort" aria-label="Sort">
                     <option value="price">Cheapest first</option><option value="newest">Newest first</option><option value="stat">Highest stats first</option>
                   </select></label>
@@ -649,6 +652,12 @@
       </div>`;
     document.documentElement.appendChild(host);
     try { mscMovable(root.querySelector(".panel"), root.querySelector("header"), "panel"); } catch { /* fixed place */ }
+    // the mouse wheel over a number box or a dropdown changes its value (the page does not scroll while you do)
+    root.addEventListener("wheel", (e) => {
+      const t = e.target; if (!t || !t.matches) return;
+      if (t.matches("input[type=number]")) { e.preventDefault(); const st = Number(t.step) || 1, v = Number(t.value) || 0, lo = t.min === "" ? -Infinity : Number(t.min), hi = t.max === "" ? Infinity : Number(t.max); t.value = String(Math.min(hi, Math.max(lo, v + (e.deltaY < 0 ? st : -st)))); t.dispatchEvent(new Event("input", { bubbles: true })); t.dispatchEvent(new Event("change", { bubbles: true })); }
+      else if (t.matches("select")) { e.preventDefault(); const i = t.selectedIndex + (e.deltaY > 0 ? 1 : -1); if (i >= 0 && i < t.options.length) { t.selectedIndex = i; t.dispatchEvent(new Event("change", { bubbles: true })); } }
+    }, { passive: false });
     const $ = (sel) => root.querySelector(sel);
     const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; };
     const siteName = /meso\.watch$/.test(location.hostname) ? "meso.watch reader" : /cozy\.markets$/.test(location.hostname) ? "cozy.markets reader" : location.hostname;
@@ -908,7 +917,7 @@
     });
 
     // One found listing, with everything needed to walk to it: price, how long ago, where (channel, room, map), who and the shop name.
-    const whereOf = (r) => [r.channel != null ? `Ch ${r.channel}` : null, r.room != null ? `Room ${r.room}` : null, r.map_name].filter(Boolean).join(" · ");
+    const whereOf = (r) => [r.channel != null ? `Ch ${r.channel}` : null, r.room != null ? `Room ${r.room}` : null, /^free market\s*<\d+>$/i.test(String(r.map_name || "").trim()) ? null : r.map_name].filter(Boolean).join(" \u00b7 ");   // the room is already said: no second "Free Market <n>"
     const hitHtml = ({ name, lvl, href, r, line }) => `
       <div class="hit" role="listitem">
         <div class="hit__top"><b class="price">${fmt(r.price)}</b><span class="name" title="${esc(name)}">${esc(name)}${lvl != null ? ` <span class="meta">Lv ${lvl}</span>` : ""}</span>${href ? `<a href="${esc(href)}">open</a>` : ""}</div>
@@ -1040,17 +1049,22 @@
     const saveHunt = () => savePrefs();
     $("#hSub").innerHTML = SUBS.map((s) => `<option value="${esc(s)}">${esc(s || "All equip")}</option>`).join("");
     function drawHuntForm() {
-      $("#hGender").value = prefs.gender || "any"; $("#hSub").value = hf.sub; $("#hJob").value = hf.job; $("#hLvMin").value = hf.lvMin; $("#hLvMax").value = hf.lvMax; $("#hName").value = hf.name; $("#hMatch").value = hf.match; $("#hSlots").value = hf.slots || "";
+      $("#hGender").value = prefs.gender || "any";
+      if (!hf.kind) hf.kind = WEAPON_SUBS.includes(hf.sub) ? "weapon" : "gear"; $("#hKind").value = hf.kind;
+      $("#hSub").innerHTML = '<option value="">All of this kind</option>' + subsOfKind().map((x) => '<option value="' + x + '">' + x + "</option>").join(""); $("#hSub").value = subsOfKind().includes(hf.sub) ? hf.sub : "";
+      { const on = jobsOf(); root.querySelectorAll("#hJobs [data-job]").forEach((c) => { c.checked = on.includes(c.dataset.job); }); } $("#hLvMin").value = hf.lvMin; $("#hLvMax").value = hf.lvMax; $("#hName").value = hf.name; $("#hMatch").value = hf.match; $("#hSlots").value = hf.slots || "";
       $("#hStats").innerHTML = hf.stats.map((r, i) => `<div class="srow" data-i="${i}">
         <select data-f="stat" aria-label="Stat ${i + 1}">${STATS.map(([k, l]) => `<option value="${k}"${k === r.stat ? " selected" : ""}>${l}</option>`).join("")}</select>
         <label class="meta">at least +<input data-f="min" type="number" min="0" step="1" value="${r.min}" aria-label="Minimum ${i + 1}"></label>
-        <button type="button" data-rm="${i}" title="Remove this stat" aria-label="Remove stat ${i + 1}"${hf.stats.length < 2 ? " disabled" : ""}>−</button>
-        <button type="button" data-add="${i}" title="Add another stat" aria-label="Add a stat">+</button></div>`).join("");
+        <button type="button" class="trash" data-rm="${i}" title="Remove this stat" aria-label="Remove stat ${i + 1}"${hf.stats.length < 2 ? " disabled" : ""}>🗑</button></div>`).join("");
       $("#hList").textContent = huntSummary();
     }
     // The list pages this hunt reads: one per class and per 10-level bracket (the site's lvl filter is a bracket start, 50 = 50 and up).
+    const WEAPON_SUBS = ["Claw", "Dagger", "Bow", "Crossbow", "Spear", "Polearm", "Wand", "Staff", "One-Handed Sword", "One-Handed Axe", "One-Handed Blunt Weapon", "Two-Handed Sword", "Two-Handed Axe", "Two-Handed Blunt Weapon", "Knuckle", "Gun"];
+    const jobsOf = () => { const j = Array.isArray(hf.jobs) && hf.jobs.length ? hf.jobs : (hf.job === "Both" ? ["Thief", "Any"] : [hf.job || "Thief"]); return j; };
+    const subsOfKind = () => (hf.kind === "weapon" ? SUBS.filter((x) => WEAPON_SUBS.includes(x)) : SUBS.filter((x) => !WEAPON_SUBS.includes(x)));
     function huntParams() {
-      const jobs = hf.job === "Both" ? ["Thief", "Any"] : [hf.job];
+      const jobs = jobsOf();
       const lo = Number(hf.lvMin) || 0, hi = Number(hf.lvMax) || 0;
       const brackets = hi || lo ? Array.from({ length: Math.min(5, Math.floor(Math.min(hi || 250, 50) / 10)) - Math.min(5, Math.floor(lo / 10)) + 1 }, (_, k) => Math.min(5, Math.floor(lo / 10)) * 10 + k * 10) : [null];
       const out = [];
@@ -1059,7 +1073,7 @@
     }
     function huntSummary() {
       const n = huntParams().length;
-      return `${hf.sub || "All equip"} · ${hf.job === "Both" ? "Thief + Any class" : hf.job === "Any" ? "any class" : "Thief"}${hf.lvMin || hf.lvMax ? ` · Lv ${hf.lvMin || 0}–${hf.lvMax || "∞"}` : ""}${hf.name.trim() ? ` · “${hf.name.trim()}”` : ""} (${n} list page${n === 1 ? "" : "s"} on the site)`;
+      return `${hf.sub || "All equip"} · ${jobsOf().map((j) => (j === "Any" ? "any class" : j === "Magician" ? "Mage" : j)).join(" + ")}${hf.lvMin || hf.lvMax ? ` · Lv ${hf.lvMin || 0}–${hf.lvMax || "∞"}` : ""}${hf.name.trim() ? ` · “${hf.name.trim()}”` : ""} (${n} list page${n === 1 ? "" : "s"} on the site)`;
     }
     $("#hStats").addEventListener("click", (e) => {
       const add = e.target.closest("[data-add]"), rm = e.target.closest("[data-rm]");
@@ -1073,7 +1087,10 @@
       hf.stats[Number(row.dataset.i)][f] = f === "min" ? Number(e.target.value) || 0 : e.target.value;
       saveHunt(); renderHunt();
     });
-    for (const [id, key] of [["#hSub", "sub"], ["#hJob", "job"], ["#hLvMin", "lvMin"], ["#hLvMax", "lvMax"], ["#hName", "name"], ["#hMatch", "match"], ["#hSlots", "slots"]]) $(id).addEventListener("change", (e) => { hf[key] = e.target.value; saveHunt(); $("#hList").textContent = huntSummary(); renderHunt(); });
+    for (const [id, key] of [["#hSub", "sub"], ["#hLvMin", "lvMin"], ["#hLvMax", "lvMax"], ["#hName", "name"], ["#hMatch", "match"], ["#hSlots", "slots"]]) $(id).addEventListener("change", (e) => { hf[key] = e.target.value; saveHunt(); $("#hList").textContent = huntSummary(); renderHunt(); });
+    $("#hKind").addEventListener("change", (e) => { hf.kind = e.target.value; hf.sub = ""; saveHunt(); drawHuntForm(); renderHunt(); });
+    root.querySelector("#hJobs").addEventListener("change", () => { hf.jobs = [...root.querySelectorAll("#hJobs [data-job]")].filter((c) => c.checked).map((c) => c.dataset.job); if (!hf.jobs.length) hf.jobs = ["Thief"]; delete hf.job; saveHunt(); drawHuntForm(); renderHunt(); });
+    $("#hAddStat").addEventListener("click", () => { hf.stats.push({ stat: "luk", min: 1 }); saveHunt(); drawHuntForm(); renderHunt(); });
     $("#hFromPage").addEventListener("click", () => {
       const u = new URL(location.href);
       if (location.pathname !== "/items") return hs("Open an item list on cozy.markets first (for example Items → Equip → Bottom).", "warn");
