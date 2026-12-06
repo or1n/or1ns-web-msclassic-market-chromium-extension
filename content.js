@@ -176,7 +176,9 @@
     if (level === "error") openConsole(true);
   }
   document.addEventListener("msc-log", (ev) => { try { log(ev.detail?.level || "info", ev.detail?.msg || ""); } catch { /* ignore */ } });
-  function ensureConsole() {
+  // The console is part of the dock now: its log opens inside the same card (one place for everything the extension says).
+  function ensureConsole() { if (!bannerHost && document.documentElement) dockBuild(); }
+  function ensureConsoleOld() {
     if (conHost || !document.documentElement) return;
     conHost = document.createElement("div"); conHost.id = "msc-console-host";
     conRoot = conHost.attachShadow({ mode: "open" });
@@ -199,13 +201,13 @@
     conRoot.getElementById("sp").onclick = () => { ctl.stopped = true; ctl.paused = false; log("warn", "stop requested: what was read so far is kept"); };
   }
   const fmtLine = (e) => `${e.t.toLocaleTimeString("en-GB")} ${e.level.toUpperCase().padEnd(5)} ${e.msg}`;
-  function openConsole(on) { ensureConsole(); if (!conRoot) return; conOpenState = !!on; conRoot.getElementById("pn").hidden = !on; paintConsole(); }
+  function openConsole(on) { ensureConsole(); if (!dock) return; conOpenState = !!on; dock.lgBox.hidden = !on; paintConsole(); }
   function paintConsole() {
-    ensureConsole(); if (!conRoot) return;
-    conRoot.getElementById("tg").textContent = `MSC console (${LOGS.length})`;
-    conRoot.getElementById("pz").textContent = ctl.paused ? "Resume" : "Pause";
+    ensureConsole(); if (!dock) return;
+    dock.logBtn.textContent = `Log (${LOGS.length})`;
+    dock.pz.textContent = ctl.paused ? "Resume" : "Pause";
     if (!conOpenState) return;
-    const lg = conRoot.getElementById("lg"), atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30;
+    const lg = dock.lg, atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30;
     lg.innerHTML = LOGS.slice(-250).map((e) => `<div class="${e.level}">${fmtLine(e).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch]))}</div>`).join("");
     if (atEnd) lg.scrollTop = lg.scrollHeight;
     conRoot.getElementById("st").textContent = ctl.stopped ? "stopping" : ctl.paused ? "paused" : "";
@@ -664,7 +666,7 @@
       else if (t.matches("select")) { e.preventDefault(); const i = t.selectedIndex + (e.deltaY > 0 ? 1 : -1); if (i >= 0 && i < t.options.length) { t.selectedIndex = i; t.dispatchEvent(new Event("change", { bubbles: true })); } }
     }, { passive: false });
     const $ = (sel) => root.querySelector(sel);
-    const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; };
+    const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; try { if (kind === "bad" || kind === "warn" || kind === "ok") { log(kind === "bad" ? "error" : kind, text); banner(String(text), { kind: kind === "bad" ? "bad" : kind }); } } catch { /* the dock is optional */ } };   // the result also shows in the dock, the one card
     const siteName = /meso\.watch$/.test(location.hostname) ? "meso.watch reader" : /cozy\.markets$/.test(location.hostname) ? "cozy.markets reader" : location.hostname;
     $("#ver").textContent = `v${chrome.runtime.getManifest().version} · ${siteName} · hub ${hubOn ? "on" : "off"}`;
     // Sections: only the ones that make sense on this site, so each site shows its own clear set.
@@ -1352,9 +1354,12 @@
       .meta{display:flex;justify-content:space-between;gap:8px;font-size:12px;opacity:.9;font-variant-numeric:tabular-nums}
       .acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{font:inherit;background:#fff3;color:#fff;border:1px solid #fff6;border-radius:8px;padding:3px 10px;cursor:pointer}.acts button:hover{background:#fff5}
       .chip{position:fixed;right:16px;bottom:16px;z-index:2147483646;font:12px system-ui;background:#2e5fa8;color:#fff;border:1px solid #fff4;border-radius:99px;padding:4px 12px;cursor:pointer;display:none;box-shadow:0 4px 14px #0008}
+      .lgbox{display:grid;gap:6px}.lgbox[hidden]{display:none}.lg{margin:0;padding:8px;height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#0003;border-radius:8px;font:11.5px/1.4 ui-monospace,Consolas,monospace}.lg .warn{color:#ffe08a}.lg .ok{color:#b7f5c9}.lg .error{color:#ffc2bd}.lg .dim{opacity:.7}
       @media (prefers-reduced-motion:reduce){.prog>i{transition:none}}</style>
       <div class="box" id="box" role="status" aria-live="polite"><div class="bar" id="bar"><span class="ttl">MSClassic</span><button class="ib" id="min" title="Collapse or expand" aria-label="Collapse or expand">–</button><button class="ib" id="hide" title="Hide (a small button stays)" aria-label="Hide">×</button></div>
-      <div class="body"><div class="msg" id="msg"></div><div class="prog" id="prog" hidden><i id="fill"></i></div><div class="meta" id="meta" hidden><span id="pc"></span><span id="sp"></span><span id="eta"></span></div><div class="acts" id="acts"></div></div></div>
+      <div class="body"><div class="msg" id="msg"></div><div class="prog" id="prog" hidden><i id="fill"></i></div><div class="meta" id="meta" hidden><span id="pc"></span><span id="sp"></span><span id="eta"></span></div><div class="acts" id="acts"></div>
+      <div class="acts"><button id="logbtn" aria-expanded="false">Log (0)</button></div>
+      <div class="lgbox" id="lgbox" hidden><div class="acts"><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dcl">Clear</button></div><pre class="lg" id="lg"></pre></div></div></div>
       <button class="chip" id="chip">MSClassic</button>`;
     const box = root.getElementById("box"), bar = root.getElementById("bar"), chip = root.getElementById("chip");
     dock = { root, box, msg: root.getElementById("msg"), prog: root.getElementById("prog"), fill: root.getElementById("fill"), meta: root.getElementById("meta"), pc: root.getElementById("pc"), sp: root.getElementById("sp"), eta: root.getElementById("eta"), acts: root.getElementById("acts"), chip, hidden: false };
@@ -1366,6 +1371,12 @@
     bar.addEventListener("pointerup", () => { if (drag) { drag = null; dockClamp(); save(); } });
     root.getElementById("min").addEventListener("click", () => { box.classList.toggle("min"); dockClamp(); save(); });
     root.getElementById("hide").addEventListener("click", () => { dock.hidden = true; box.style.display = "none"; chip.style.display = "block"; });
+    dock.logBtn = root.getElementById("logbtn"); dock.lgBox = root.getElementById("lgbox"); dock.lg = root.getElementById("lg"); dock.pz = root.getElementById("dpz");
+    dock.logBtn.onclick = () => openConsole(!conOpenState);
+    root.getElementById("dsp").onclick = () => { ctl.stopped = true; ctl.paused = false; log("warn", "stop requested: what was read so far is kept"); };
+    root.getElementById("dpz").onclick = () => { ctl.paused = !ctl.paused; log("warn", ctl.paused ? "paused by you" : "resumed"); };
+    root.getElementById("dcl").onclick = () => { LOGS.length = 0; paintConsole(); };
+    root.getElementById("dcp").onclick = () => { navigator.clipboard?.writeText(LOGS.map(fmtLine).join(String.fromCharCode(10))); log("info", "copied the log to the clipboard"); };
     chip.addEventListener("click", () => { dock.hidden = false; box.style.display = ""; chip.style.display = "none"; dockClamp(); });
     addEventListener("resize", dockClamp);
   }
