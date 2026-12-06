@@ -47,3 +47,13 @@ Classes are chips (Warrior, Mage, Bowman, Thief, Pirate and "Any class" for gear
 - Hunt: class and gender, kind and type, and level range and name each on their own row; tabs for Equips, Weapons, Scrolls, Cash shop, Crates, Use items and Scan all (the Crates tab takes a crate name).
 - Results are tables (one listing per row).
 - Capture messages do not replace a running job's progress in the dock.
+
+## cozy.markets names (checked on the live site, December 2026)
+- Categories (`cat`): Equip, Use, Setup, Etc, Cash.
+- Equip subs (`sub`): Bottom, Bow, Cape, Claw, Crossbow, Dagger, Earring, Gloves, Hat, One-Handed Axe, One-Handed Blunt Weapon, One-Handed Sword, Overall, Polearm, Shield, Shoes, Spear, Staff, Top, Two-Handed Axe, Two-Handed Blunt Weapon, Two-Handed Sword, Wand.
+- Use subs: Arrow, Box, Buff, Food, Meso Pouch, Other, Pet Food, Potion, Return Scroll, Scroll, Summoning Sack, Throwing Star.
+- Cash subs: Bottom, Cape, Coupon, Earring, Eye Accessory, Face Accessory, Gloves, Hat, Megaphone, Other, Overall, Pet, Pet Equip, Pet Skill, Ring, Scroll, Shoes, Storage, Store Permit, Top, Weapon, Weather Effect.
+- Setup subs: Other. Etc subs: Crafting Material, Gem, Misc, Monster Drop, Ore & Mineral, Other, Quest Item, Stimulator.
+- Classes (`job`): Warrior, Mage, Bowman, Thief, Any.
+- Levels (`lvl`, bracket start): 0, 10, 20, 30, 40, 50 (50 = 50 and up).
+- Crates (`crate`, under Cash): dec2, blackfriday, nov18, nov4, halloween, launch, founders, aurora.

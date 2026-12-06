@@ -582,13 +582,13 @@
                   <button type="button" data-htab="use" role="tab">Use items</button>
                   <button type="button" data-htab="all" role="tab">Scan all</button>
                 </div>
-                <label class="field" id="hCrateRow" hidden>Crate (as named on cozy.markets, blank = every crate)<input id="hCrate" type="text" placeholder="e.g. Maple Crate" aria-label="Crate name"></label>
+                <label class="field" id="hCrateRow" hidden>Crate<select id="hCrate" aria-label="Crate"><option value="">Every crate</option><option value="dec2">Dec 2 Mystery Fashion Crate</option><option value="blackfriday">Black Friday Mystery Fashion Crate</option><option value="nov18">Nov 18 Mystery Fashion Crate</option><option value="nov4">Nov 4 Mystery Fashion Crate</option><option value="halloween">Halloween Mystery Fashion Crate</option><option value="launch">Launch Mystery Fashion Crate</option><option value="founders">Founder&#39;s Mystery Fashion Crate</option><option value="aurora">Aurora Mystery Fashion Crate</option></select></label>
               </div>
               <div class="card">
                 <h2><span class="step">1</span> Which items <button id="hFromPage" class="mini" title="Copy type, class, level and name from the list open in this tab">Use this page's list</button></h2>
                 <!-- row 1: class and gender -->
                 <div class="row">
-                  <div class="field grow jobs" id="hJobs" role="group" aria-label="Classes"><span>Class (only what that class can wear)</span><div class="chips"><label class="chipbox"><input type="checkbox" data-job="Warrior"> Warrior</label><label class="chipbox"><input type="checkbox" data-job="Magician"> Mage</label><label class="chipbox"><input type="checkbox" data-job="Bowman"> Bowman</label><label class="chipbox"><input type="checkbox" data-job="Thief"> Thief</label><label class="chipbox"><input type="checkbox" data-job="Pirate"> Pirate</label><label class="chipbox chipbox--any" title="Gear any class can wear: hats, a work glove, earrings"><input type="checkbox" data-job="Any"> Any class</label></div></div>
+                  <div class="field grow jobs" id="hJobs" role="group" aria-label="Classes"><span>Class (only what that class can wear)</span><div class="chips"><label class="chipbox"><input type="checkbox" data-job="Warrior"> Warrior</label><label class="chipbox"><input type="checkbox" data-job="Mage"> Mage</label><label class="chipbox"><input type="checkbox" data-job="Bowman"> Bowman</label><label class="chipbox"><input type="checkbox" data-job="Thief"> Thief</label><label class="chipbox chipbox--any" title="Gear any class can wear: hats, a work glove, earrings"><input type="checkbox" data-job="Any"> Any class</label></div></div>
                   <label class="field">Gender <select id="hGender" aria-label="Gender of the item"><option value="any">Any</option><option value="male">Male</option><option value="female">Female</option></select></label>
                 </div>
                 <!-- row 2: kind and type -->
@@ -1058,7 +1058,8 @@
     let hunt = null; // { items: [{ id, name, lvl, sub, rows }], windowSec, scannedAt, params }
     const hs = (t, k) => { $("#hStatus").textContent = t; $("#hStatus").className = "status " + (k || ""); };
     const STATS = [["luk", "LUK"], ["dex", "DEX"], ["str", "STR"], ["int", "INT"], ["watk", "W.ATT"], ["matk", "M.ATT"], ["wdef", "W.DEF"], ["mdef", "M.DEF"], ["critDamage", "Crit damage"], ["critRate", "Crit rate"], ["acc", "Accuracy"], ["avoid", "Avoid"], ["speed", "Speed"], ["jump", "Jump"], ["hp", "HP"], ["mp", "MP"]];
-    const SUBS = ["", "Hat", "Top", "Bottom", "Overall", "Shoes", "Gloves", "Cape", "Earring", "Shield", "Claw", "Dagger", "One-Handed Sword", "One-Handed Blunt Weapon", "One-Handed Axe", "Two-Handed Sword", "Two-Handed Axe", "Two-Handed Blunt Weapon", "Polearm", "Spear", "Bow", "Crossbow", "Wand", "Staff"];
+    // the real sub-categories of cozy.markets (Equip type menu, checked live): every one of them, nothing else
+    const SUBS = ["", "Bottom", "Bow", "Cape", "Claw", "Crossbow", "Dagger", "Earring", "Gloves", "Hat", "One-Handed Axe", "One-Handed Blunt Weapon", "One-Handed Sword", "Overall", "Polearm", "Shield", "Shoes", "Spear", "Staff", "Top", "Two-Handed Axe", "Two-Handed Blunt Weapon", "Two-Handed Sword", "Wand"];
     const hf = (prefs.hunt = Object.assign({ sub: "Bottom", job: "Thief", lvMin: "", lvMax: "", name: "", match: "all", stats: [{ stat: "luk", min: 1 }] }, prefs.hunt || {}));
     if (!Array.isArray(hf.stats) || !hf.stats.length) hf.stats = [{ stat: "luk", min: 1 }];
     const saveHunt = () => savePrefs();
@@ -1075,7 +1076,7 @@
       $("#hList").textContent = huntSummary();
     }
     // The list pages this hunt reads: one per class and per 10-level bracket (the site's lvl filter is a bracket start, 50 = 50 and up).
-    const WEAPON_SUBS = ["Claw", "Dagger", "Bow", "Crossbow", "Spear", "Polearm", "Wand", "Staff", "One-Handed Sword", "One-Handed Axe", "One-Handed Blunt Weapon", "Two-Handed Sword", "Two-Handed Axe", "Two-Handed Blunt Weapon", "Knuckle", "Gun"];
+    const WEAPON_SUBS = ["Claw", "Dagger", "Bow", "Crossbow", "Spear", "Polearm", "Wand", "Staff", "One-Handed Sword", "One-Handed Axe", "One-Handed Blunt Weapon", "Two-Handed Sword", "Two-Handed Axe", "Two-Handed Blunt Weapon"];
     const jobsOf = () => { const j = Array.isArray(hf.jobs) && hf.jobs.length ? hf.jobs : (hf.job === "Both" ? ["Thief", "Any"] : [hf.job || "Thief"]); return j; };
     const subsOfKind = () => (hf.kind === "weapon" ? SUBS.filter((x) => WEAPON_SUBS.includes(x)) : SUBS.filter((x) => !WEAPON_SUBS.includes(x)));
     function huntParams() {
@@ -1084,14 +1085,14 @@
       const brackets = hi || lo ? Array.from({ length: Math.min(5, Math.floor(Math.min(hi || 250, 50) / 10)) - Math.min(5, Math.floor(lo / 10)) + 1 }, (_, k) => Math.min(5, Math.floor(lo / 10)) * 10 + k * 10) : [null];
       const out = [];
       // the tab sets what is read: equips and weapons (site category Equip), scrolls and use items (Use), cash shop and crates (Cash), or all of them
-      const cats = hf.tab === "all" ? ["Equip", "Use", "Cash"] : hf.tab === "use" ? ["Use"] : hf.tab === "cash" || hf.tab === "crate" ? ["Cash"] : ["Equip"];
-      const qName = hf.tab === "scroll" ? (hf.name.trim() || "Scroll") : hf.name.trim();
-      for (const cat of cats) for (const job of jobs) for (const lvl of brackets) out.push({ cat, ...(hf.sub && cat === "Equip" ? { sub: hf.sub } : {}), ...(hf.tab === "crate" && hf.crate ? { crate: hf.crate } : {}), job, ...(lvl != null && cat === "Equip" ? { lvl: String(lvl) } : {}), ...(qName ? { q: qName } : {}) });
+      const cats = hf.tab === "all" ? ["Equip", "Use", "Setup", "Etc", "Cash"] : hf.tab === "use" || hf.tab === "scroll" ? ["Use"] : hf.tab === "cash" || hf.tab === "crate" ? ["Cash"] : ["Equip"];
+      const qName = hf.name.trim();
+      for (const cat of cats) for (const job of jobs) for (const lvl of brackets) out.push({ cat, ...(hf.tab === "scroll" ? { sub: "Scroll" } : hf.sub && cat === "Equip" ? { sub: hf.sub } : {}), ...(hf.tab === "crate" && hf.crate ? { crate: hf.crate } : {}), job, ...(lvl != null && cat === "Equip" ? { lvl: String(lvl) } : {}), ...(qName ? { q: qName } : {}) });
       return out;
     }
     function huntSummary() {
       const n = huntParams().length;
-      return `${hf.sub || "All equip"} · ${jobsOf().map((j) => (j === "Any" ? "any class" : j === "Magician" ? "Mage" : j)).join(" + ")}${hf.lvMin || hf.lvMax ? ` · Lv ${hf.lvMin || 0}–${hf.lvMax || "∞"}` : ""}${hf.name.trim() ? ` · “${hf.name.trim()}”` : ""} (${n} list page${n === 1 ? "" : "s"} on the site)`;
+      return `${hf.sub || "All equip"} · ${jobsOf().map((j) => (j === "Any" ? "any class" : j)).join(" + ")}${hf.lvMin || hf.lvMax ? ` · Lv ${hf.lvMin || 0}–${hf.lvMax || "∞"}` : ""}${hf.name.trim() ? ` · “${hf.name.trim()}”` : ""} (${n} list page${n === 1 ? "" : "s"} on the site)`;
     }
     $("#hStats").addEventListener("click", (e) => {
       const add = e.target.closest("[data-add]"), rm = e.target.closest("[data-rm]");
