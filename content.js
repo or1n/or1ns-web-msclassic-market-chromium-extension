@@ -1448,6 +1448,19 @@
           }
         } catch { /* icons optional */ }
         result = { count: ids.length, subs, jobs, max_level: maxLevel };
+      } else if (job.kind === "mesowatch-scan") {
+        // Per item from meso.watch: the live listings and the daily history, from the same data files the item page loads. One item at a time, paced.
+        if (location.hostname !== "meso.watch") throw new Error("open this job on meso.watch");
+        const gids = (p.game_ids || []).map(Number).filter(Boolean); let n = 0, ok = 0, rows = 0, days = 0; const failed = [];
+        for (const g of gids) {
+          if (await checkpoint()) break;
+          const id = "basil:" + String(g).padStart(8, "0"); let live = null, hist = null;
+          try { const r = await fetch("/data/live-item/Classic%20World/" + encodeURIComponent(id) + ".json"); if (r.ok) live = await r.json(); } catch { /* none */ }
+          if (p.history !== false) { try { const r = await fetch("/data/markets/Classic%20World/item/" + id.replace(":", "_") + ".json"); if (r.ok) hist = (await r.json()).history || null; } catch { /* none */ } }
+          if (live || hist) { try { const res = await sendToHub("/api/mesowatch/item", { id, rows: live?.rows || null, history: hist }); if (res && res.matched) { ok++; rows += res.listings || 0; days += res.days || 0; } } catch { failed.push(g); } } else failed.push(g);
+          progress(`meso.watch ${++n} of ${gids.length}`); await sleep(900);
+        }
+        result = { count: ok, asked: gids.length, listings: rows, days, failed: failed.slice(0, 30) };
       } else if (job.kind === "card-scan") {
         // The item card (category, type, level, class, game id, icon) of many items from meowdb: the page's own HTML, one at a time, 3 at once.
         if (location.hostname !== "meowdb.com") throw new Error("open this job on meowdb.com");
