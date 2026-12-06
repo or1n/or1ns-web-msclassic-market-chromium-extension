@@ -37,7 +37,7 @@ This repo holds methods (code, algorithms, parsers, tests). Personal data (saved
 From the umbrella repo: `node scripts/sync.mjs "what changed"` checks only the changed files, runs the tests, refuses private-looking files, commits and pushes.
 
 ## Hunt (December 2026)
-Classes are chips (Warrior, Mage, Bowman, Thief, Pirate and "Any class" for gear every class can wear), Kind is Weapons or Clothes and gear, upgrade slots sit at the top of the stats card, each stat row has a trash bin and one "+ Add stat" button, the mouse wheel changes a number or dropdown under the pointer, a place reads "Ch X Room X". Job kinds: `list-prices`, `items-scan`, `equip-db`, `history-scan`, `card-scan`, `mesowatch-scan`; a finished job closes its tab.
+Classes are chips (Warrior, Mage, Bowman, Thief and "Any class" for gear every class can wear), Kind is Weapons or Clothes and gear, upgrade slots sit at the top of the stats card, each stat row has a trash bin and one "+ Add stat" button, the mouse wheel changes a number or dropdown under the pointer, a place reads "Ch X Room X". Job kinds: `list-prices`, `items-scan`, `equip-db`, `history-scan`, `card-scan`, `mesowatch-scan`; a finished job closes its tab.
 
 ## What changed (December 2026)
 - One dock: progress, results and the log (Log button) are in one card; the old separate console is gone.
