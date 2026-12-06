@@ -178,28 +178,6 @@
   document.addEventListener("msc-log", (ev) => { try { log(ev.detail?.level || "info", ev.detail?.msg || ""); } catch { /* ignore */ } });
   // The console is part of the dock now: its log opens inside the same card (one place for everything the extension says).
   function ensureConsole() { if (!bannerHost && document.documentElement) dockBuild(); }
-  function ensureConsoleOld() {
-    if (conHost || !document.documentElement) return;
-    conHost = document.createElement("div"); conHost.id = "msc-console-host";
-    conRoot = conHost.attachShadow({ mode: "open" });
-    conRoot.innerHTML = `<style>
-      .wrap{position:fixed;left:12px;bottom:12px;z-index:2147483646;font:12px/1.4 ui-monospace,Consolas,monospace;color:#e6e3de}
-      button{font:inherit;background:#2a2e33;color:#e6e3de;border:1px solid #4a525c;border-radius:6px;padding:3px 9px;cursor:pointer}
-      button:hover{border-color:#f0952e}
-      #pn{width:min(560px,92vw);background:#15181a;border:1px solid #4a525c;border-radius:8px;margin-bottom:6px;box-shadow:0 8px 24px #0009}
-      .bar{display:flex;gap:6px;align-items:center;padding:6px;border-bottom:1px solid #3a4048;flex-wrap:wrap}.bar b{margin-right:auto}
-      pre{margin:0;padding:8px;height:230px;overflow:auto;white-space:pre-wrap;word-break:break-word}
-      .info{color:#cfd3d8}.ok{color:#7ee787}.warn{color:#e3b341}.error{color:#ff8b82}.dim{color:#8b949e}
-    </style><div class="wrap"><div id="pn" hidden><div class="bar"><b>MSClassic console</b><span id="st" class="dim"></span><button id="pz">Pause</button><button id="sp">Stop</button><button id="cp">Copy</button><button id="cl">Clear</button><button id="x" aria-label="Close">×</button></div><pre id="lg"></pre></div><button id="tg">MSC console (0)</button></div>`;
-    document.documentElement.appendChild(conHost);
-    try { mscMovable(conRoot.querySelector(".wrap"), conRoot.querySelector(".bar"), "console"); } catch { /* fixed place */ }
-    conRoot.getElementById("tg").onclick = () => openConsole(!conOpenState);
-    conRoot.getElementById("x").onclick = () => openConsole(false);
-    conRoot.getElementById("cl").onclick = () => { LOGS.length = 0; paintConsole(); };
-    conRoot.getElementById("cp").onclick = () => { navigator.clipboard?.writeText(LOGS.map(fmtLine).join(String.fromCharCode(10))); log("info", "copied the log to the clipboard"); };
-    conRoot.getElementById("pz").onclick = () => { ctl.paused = !ctl.paused; log("warn", ctl.paused ? "paused by you" : "resumed"); };
-    conRoot.getElementById("sp").onclick = () => { ctl.stopped = true; ctl.paused = false; log("warn", "stop requested: what was read so far is kept"); };
-  }
   const fmtLine = (e) => `${e.t.toLocaleTimeString("en-GB")} ${e.level.toUpperCase().padEnd(5)} ${e.msg}`;
   function openConsole(on) { ensureConsole(); if (!dock) return; conOpenState = !!on; dock.lgBox.hidden = !on; paintConsole(); }
   function paintConsole() {
@@ -600,6 +578,7 @@
                   <button type="button" data-htab="use" role="tab">Use items</button>
                   <button type="button" data-htab="all" role="tab">Scan all</button>
                 </div>
+                <label class="field" id="hCrateRow" hidden>Crate (as named on cozy.markets, blank = every crate)<input id="hCrate" type="text" placeholder="e.g. Maple Crate" aria-label="Crate name"></label>
               </div>
               <div class="card">
                 <h2><span class="step">1</span> Which items <button id="hFromPage" class="mini" title="Copy type, class, level and name from the list open in this tab">Use this page's list</button></h2>
@@ -1123,7 +1102,8 @@
     $("#hKind").addEventListener("change", (e) => { hf.kind = e.target.value; hf.sub = ""; saveHunt(); drawHuntForm(); renderHunt(); });
     root.querySelector("#hJobs").addEventListener("change", () => { hf.jobs = [...root.querySelectorAll("#hJobs [data-job]")].filter((c) => c.checked).map((c) => c.dataset.job); if (!hf.jobs.length) hf.jobs = ["Thief"]; delete hf.job; saveHunt(); drawHuntForm(); renderHunt(); });
     // the tabs: each one sets what the scan reads, then the form shows it
-    const drawHTabs = () => root.querySelectorAll("#hTabs [data-htab]").forEach((b) => { const on = b.dataset.htab === (hf.tab || "equip"); b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+    const drawHTabs = () => { root.querySelectorAll("#hTabs [data-htab]").forEach((b) => { const on = b.dataset.htab === (hf.tab || "equip"); b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); }); root.querySelector("#hCrateRow").hidden = (hf.tab || "equip") !== "crate"; root.querySelector("#hCrate").value = hf.crate || ""; };
+    root.querySelector("#hCrate").addEventListener("change", (e) => { hf.crate = e.target.value.trim(); saveHunt(); renderHunt(); });
     root.querySelector("#hTabs").addEventListener("click", (e) => {
       const b = e.target.closest("[data-htab]"); if (!b) return;
       hf.tab = b.dataset.htab;
