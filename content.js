@@ -666,7 +666,7 @@
       else if (t.matches("select")) { e.preventDefault(); const i = t.selectedIndex + (e.deltaY > 0 ? 1 : -1); if (i >= 0 && i < t.options.length) { t.selectedIndex = i; t.dispatchEvent(new Event("change", { bubbles: true })); } }
     }, { passive: false });
     const $ = (sel) => root.querySelector(sel);
-    const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; try { if (kind === "bad" || kind === "warn" || kind === "ok") { log(kind === "bad" ? "error" : kind, text); banner(String(text), { kind: kind === "bad" ? "bad" : kind }); } } catch { /* the dock is optional */ } };   // the result also shows in the dock, the one card
+    const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; try { if (kind === "bad" || kind === "warn" || kind === "ok") { log(kind === "bad" ? "error" : kind, text); if (!jobBanner) banner(String(text), { kind: kind === "bad" ? "bad" : kind }); } /* a running job keeps the dock for its own progress */ } catch { /* the dock is optional */ } };   // the result also shows in the dock, the one card
     const siteName = /meso\.watch$/.test(location.hostname) ? "meso.watch reader" : /cozy\.markets$/.test(location.hostname) ? "cozy.markets reader" : location.hostname;
     $("#ver").textContent = `v${chrome.runtime.getManifest().version} · ${siteName} · hub ${hubOn ? "on" : "off"}`;
     // version check: is the hub's extension newer than the one running here? (Refresh checks again.)
@@ -1531,14 +1531,28 @@
         if (location.hostname !== "meowdb.com") throw new Error("open this job on meowdb.com");
         const mids = (p.meowdb_ids || []).map(Number).filter(Boolean);
         let n = 0, filed = 0; const failed = [];
+        // one item failing must never stop the rest (that is how a run ended at 212 of 222): each item is tried on its own, the failed ones get a second try at the end
+        const one = async (id) => {
+          try { const r = await fullHistory(String(id), true); if (r && (r.saved || r.points || r.item_found)) { filed++; return true; } return fullHistory.lastError || "no data"; }
+          catch (e) { return e?.message || "error"; }
+        };
+        const todo = [];
         await pool(mids, 4, async (id) => {
           if (await checkpoint()) return;
-          const r = await fullHistory(String(id), true);
-          if (r && (r.saved || r.points || r.item_found)) filed++; else failed.push({ id, why: fullHistory.lastError || "no data" });
+          const why = await one(id);
+          if (why !== true) todo.push({ id, why });
           progress(`history ${++n} of ${mids.length}`);
           await sleep(250);
         });
-        result = { count: filed, asked: mids.length, failed: failed.slice(0, 30) };
+        const retried = todo.length;
+        for (const t of todo.splice(0)) {
+          if (await checkpoint()) break;
+          await sleep(1500);
+          const why = await one(t.id);
+          if (why === true) continue;
+          failed.push({ id: t.id, why });
+        }
+        result = { count: filed, asked: mids.length, failed: failed.slice(0, 30), retried };
       } else {
         throw new Error(`this extension does not know the job "${job.kind}"`);
       }
