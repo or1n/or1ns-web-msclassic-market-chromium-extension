@@ -34,6 +34,11 @@ chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === "build-check")
 
 // The pages (cozy.markets and others) talk to the local hub THROUGH this worker: Chrome can block a public https page from
 // calling 127.0.0.1 directly (local network access), but the extension itself is allowed.
+// A finished job closes the tab it was opened in, so you land back on the page that asked for it.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.type === "msc-close-tab" && sender.tab && sender.tab.id != null) chrome.tabs.remove(sender.tab.id).catch(() => {});
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (!msg || msg.type !== "msc-hub" || typeof msg.path !== "string" || !msg.path.startsWith("/api/")) return;
   (async () => {

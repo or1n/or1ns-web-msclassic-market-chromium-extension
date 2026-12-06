@@ -190,6 +190,7 @@
       .info{color:#cfd3d8}.ok{color:#7ee787}.warn{color:#e3b341}.error{color:#ff8b82}.dim{color:#8b949e}
     </style><div class="wrap"><div id="pn" hidden><div class="bar"><b>MSClassic console</b><span id="st" class="dim"></span><button id="pz">Pause</button><button id="sp">Stop</button><button id="cp">Copy</button><button id="cl">Clear</button><button id="x" aria-label="Close">×</button></div><pre id="lg"></pre></div><button id="tg">MSC console (0)</button></div>`;
     document.documentElement.appendChild(conHost);
+    try { mscMovable(conRoot.querySelector(".wrap"), conRoot.querySelector(".bar"), "console"); } catch { /* fixed place */ }
     conRoot.getElementById("tg").onclick = () => openConsole(!conOpenState);
     conRoot.getElementById("x").onclick = () => openConsole(false);
     conRoot.getElementById("cl").onclick = () => { LOGS.length = 0; paintConsole(); };
@@ -647,6 +648,7 @@
         </footer>
       </div>`;
     document.documentElement.appendChild(host);
+    try { mscMovable(root.querySelector(".panel"), root.querySelector("header"), "panel"); } catch { /* fixed place */ }
     const $ = (sel) => root.querySelector(sel);
     const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; };
     const siteName = /meso\.watch$/.test(location.hostname) ? "meso.watch reader" : /cozy\.markets$/.test(location.hostname) ? "cozy.markets reader" : location.hostname;
@@ -1291,6 +1293,21 @@
   // A small banner on top of the site page while a job runs or when something was saved.
   // ---- the dock: ONE card for everything the extension tells you (progress, results, warnings). Drag it by its title, hide it, collapse it;
   // it remembers where you put it and always stays fully inside the window, also after the window is resized. ----
+  // One behaviour for every surface the extension draws (the status bar, the console, the panel, the dock): drag by the title, the place is remembered per
+  // site kind, and the surface always stays fully inside the window, also when the window is resized or the surface grows.
+  function mscMovable(el, handle, key) {
+    if (!el || !handle || el.dataset.mscMovable) return; el.dataset.mscMovable = "1";
+    const K = "msc.pos." + key, M = 8;
+    const clamp = () => { const r = el.getBoundingClientRect(); if (!r.width) return; const x = Math.min(Math.max(M, r.left), Math.max(M, innerWidth - r.width - M)), y = Math.min(Math.max(M, r.top), Math.max(M, innerHeight - r.height - M)); if (Math.abs(x - r.left) > 0.5 || Math.abs(y - r.top) > 0.5 || el.style.left) { el.style.left = x + "px"; el.style.top = y + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } };
+    try { const p = JSON.parse(localStorage.getItem(K) || "null"); if (p) { el.style.left = p.x + "px"; el.style.top = p.y + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } } catch { /* default place */ }
+    handle.style.cursor = "grab"; handle.style.touchAction = "none";
+    let drag = null;
+    handle.addEventListener("pointerdown", (e) => { if (e.button || e.target.closest("button, select, input, a")) return; const r = el.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top }; try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ } handle.style.cursor = "grabbing"; });
+    handle.addEventListener("pointermove", (e) => { if (!drag) return; el.style.left = e.clientX - drag.dx + "px"; el.style.top = e.clientY - drag.dy + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; clamp(); });
+    handle.addEventListener("pointerup", () => { if (!drag) return; drag = null; handle.style.cursor = "grab"; clamp(); const r = el.getBoundingClientRect(); try { localStorage.setItem(K, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch { /* ignore */ } });
+    addEventListener("resize", clamp); try { new ResizeObserver(clamp).observe(el); } catch { /* old browser */ }
+    requestAnimationFrame(clamp);
+  }
   let bannerHost = null, dock = null;
   const DOCK_KEY = "msc.dock.pos";
   const dockStats = { total: 0, t0: 0, last: 0 };
@@ -1431,6 +1448,17 @@
           }
         } catch { /* icons optional */ }
         result = { count: ids.length, subs, jobs, max_level: maxLevel };
+      } else if (job.kind === "card-scan") {
+        // The item card (category, type, level, class, game id, icon) of many items from meowdb: the page's own HTML, one at a time, 3 at once.
+        if (location.hostname !== "meowdb.com") throw new Error("open this job on meowdb.com");
+        const mids = (p.meowdb_ids || []).map(Number).filter(Boolean);
+        let n = 0, saved = 0; const failed = [];
+        await pool(mids, 3, async (id) => {
+          if (await checkpoint()) return;
+          try { const r = await fetch("/msclassic/item-db/" + id, { credentials: "include" }); if (!r.ok) throw new Error("HTTP " + r.status); const html = await r.text(); const res = await sendToHub("/api/meowdb/card", { html, url: location.origin + "/msclassic/item-db/" + id }); if (res && res.ok) saved++; else failed.push(id); } catch (e) { failed.push(id); }
+          progress(`cards ${++n} of ${mids.length}`); await sleep(300);
+        });
+        result = { count: saved, asked: mids.length, failed: failed.slice(0, 30) };
       } else if (job.kind === "history-scan") {
         // The whole price history of many items from meowdb (run on a meowdb page, logged in): the same call as the crate scan, one item at a time, 4 at once.
         if (location.hostname !== "meowdb.com") throw new Error("open this job on meowdb.com");
@@ -1453,8 +1481,8 @@
       await postJob(job.id, { status: "done", progress: ctl.stopped ? "stopped (data kept)" : "done", result });
       const back = job.return_url;
       let cancelled = false;
-      const go = () => { if (!cancelled && back) location.href = back; };
-      banner(`MSClassic: saved ${result.count} items to the hub.${back ? " Going back to your app…" : ""}`, { kind: "ok", actions: back ? [{ label: "Stay here", run: () => { cancelled = true; banner(`MSClassic: saved ${result.count} items to the hub.`, { kind: "ok" }); } }, { label: "Back now", run: go }] : [] });
+      const go = () => { if (cancelled || !back) return; try { chrome.runtime.sendMessage({ type: "msc-close-tab" }); } catch { /* fall back */ } setTimeout(() => { location.href = back; }, 1500); };   // close this tab (you land on the page that asked); if it cannot close, go back
+      banner(`MSClassic: saved ${result.count} items to the hub.${back ? " Closing this tab…" : ""}`, { kind: "ok", actions: back ? [{ label: "Stay here", run: () => { cancelled = true; banner(`MSClassic: saved ${result.count} items to the hub.`, { kind: "ok" }); } }, { label: "Back now", run: go }] : [] });
       if (back) setTimeout(go, 3500);
     } catch (err) {
       jobBanner = false;
@@ -1645,6 +1673,7 @@
         #msc-status .b-log{list-style:none;margin:5px 0 0;padding:0;max-height:8.5em;overflow:auto;color:#aab4c3;font-size:12px} #msc-status .b-log li::before{content:"✓ ";color:#4cc38a} #msc-status .b-log li.is-bad::before{content:"✕ ";color:#ff6b6b}
         @keyframes mscp{50%{opacity:.35}}`;
       document.documentElement.append(css, el);
+      try { mscMovable(el, el.querySelector(".b-title"), "status"); } catch { /* fixed place */ }
       if (location.hostname === "meowdb.com") (fillCrates = () => hubCall("/api/crate-queue", "GET").then((r) => { const sel = el.querySelector("[data-crate-sel]"); if (!sel) return; if (!r.ok) { sel.innerHTML = "<option value=\"\">the hub has no crate list yet</option>"; return; } sel.innerHTML = r.json.crates.map((c) => `<option value="${c.i}">${c.crate}${c.start ? ` · period ${c.period ?? "-"} · ${String(c.start).slice(0, 10)}` : ""} · ${c.items} items · ${c.complete ? "DONE" : c.done ? `${c.done} done, ${c.todo} to do${c.missing ? `, ${c.missing} no page` : ""}` : "MISSING"}</option>`).join(""); }).catch(() => {}))();
       el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "crate" || b.dataset.act === "crate-go") b.dataset.act === "crate-all" ? crateAll() : crateWalk(b.dataset.act === "crate-go" ? el.querySelector("[data-crate-sel]").value : null, e.shiftKey); else if (b.dataset.act === "stop") stopWalk(); });
     };
