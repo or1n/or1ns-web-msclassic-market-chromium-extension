@@ -167,10 +167,14 @@
   // One shared gate keeps every request to the site at least DELAY_MS apart, however many run at once.
   // ---- live console: everything the extension does, as it happens (open it with the MSC console button) ----
   const LOGS = [];
+  // errors are kept across page loads (the last 200), so a failure from earlier is still there to read
+  const ERRKEY = "msc.errors.v1";
+  try { for (const e of JSON.parse(localStorage.getItem(ERRKEY) || "[]")) LOGS.push({ t: new Date(e.t), level: "error", msg: String(e.msg) }); } catch { /* none */ }
   let conHost = null, conRoot = null, conOpenState = false;
   function log(level, msg) {
     const e = { t: new Date(), level, msg: String(msg).slice(0, 400) };
     LOGS.push(e); if (LOGS.length > 600) LOGS.shift();
+    if (level === "error") { try { const old = JSON.parse(localStorage.getItem(ERRKEY) || "[]"); old.push({ t: e.t.toISOString(), msg: e.msg }); localStorage.setItem(ERRKEY, JSON.stringify(old.slice(-200))); } catch { /* storage full or blocked */ } }
     try { (level === "error" ? console.error : console.log)("[MSClassic]", e.msg); } catch { /* ignore */ }
     paintConsole();
     if (level === "error") openConsole(true);
@@ -498,7 +502,7 @@
     root.innerHTML = `<style>${STYLE}</style>
       <div class="panel ${prefs.theme}" style="--scale:${prefs.scale}">
         <header>
-          <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small></div>
+          <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small> <small id="verCheck" class="meta"></small> <button id="verRefresh" class="mini" type="button" title="Check the hub's version again">Refresh</button></div>
           <button id="theme" title="Theme: match browser, dark or light" aria-label="Change theme">◐</button>
           <select id="scale" title="Text size" aria-label="Text size">
             <option value="0.9">A−</option><option value="1">A</option><option value="1.15">A+</option><option value="1.3">A++</option>
@@ -665,6 +669,9 @@
     const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; try { if (kind === "bad" || kind === "warn" || kind === "ok") { log(kind === "bad" ? "error" : kind, text); banner(String(text), { kind: kind === "bad" ? "bad" : kind }); } } catch { /* the dock is optional */ } };   // the result also shows in the dock, the one card
     const siteName = /meso\.watch$/.test(location.hostname) ? "meso.watch reader" : /cozy\.markets$/.test(location.hostname) ? "cozy.markets reader" : location.hostname;
     $("#ver").textContent = `v${chrome.runtime.getManifest().version} · ${siteName} · hub ${hubOn ? "on" : "off"}`;
+    // version check: is the hub's extension newer than the one running here? (Refresh checks again.)
+    const checkVersion = async () => { const out = $("#verCheck"); if (!out) return; out.textContent = "checking…"; try { const h = await getHub("/api/extension/build"); const mine = chrome.runtime.getManifest().version; out.textContent = h.version === mine ? `up to date (v${mine})` : `new version v${h.version} is on the hub: reload the extension at chrome://extensions`; out.className = "meta " + (h.version === mine ? "ok" : "warn"); } catch { out.textContent = "could not reach the hub to check"; } };
+    $("#verRefresh")?.addEventListener("click", checkVersion); checkVersion();
     // Sections: only the ones that make sense on this site, so each site shows its own clear set.
     const mode = /meso\.watch$/.test(location.hostname) ? "meso" : /cozy\.markets$/.test(location.hostname) ? "cozy" : "other";
     const TABS = { cozy: [["items", "Items"], ["hunt", "Hunt"]], meso: [["prices", "Prices"]], other: [] }[mode];   // Tools live in the footer on every site
