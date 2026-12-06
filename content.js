@@ -1289,20 +1289,67 @@
   const toPoint = (r, crate) => ({ id: r.id, name: r.name, usual: r.fm ?? null, listed: r.count ?? null, sold: r.sold ?? null, trend: r.trend7 != null ? Math.round(r.trend7 * 1000) / 10 : null, last_seen: r.last_at ? ago(new Date(r.last_at * 1000).toISOString()) : null, icon: `https://cozy.markets/api/icons/${r.id}.png`, crate: crate ?? null });
 
   // A small banner on top of the site page while a job runs or when something was saved.
-  let bannerHost = null;
-  function banner(text, { kind = "info", actions = [] } = {}) {
-    if (!bannerHost) {
-      bannerHost = document.createElement("div");
-      bannerHost.id = "msc-banner-host";
-      bannerHost.attachShadow({ mode: "open" });
-      document.documentElement.appendChild(bannerHost);
-    }
-    const colors = { info: "#2e5fa8", ok: "#1f7a4a", bad: "#a83232" };
-    bannerHost.shadowRoot.innerHTML = `<div style="position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:2147483646;max-width:min(560px,94vw);background:${colors[kind] || colors.info};color:#fff;font:13px/1.4 system-ui,sans-serif;padding:8px 14px;border-radius:10px;box-shadow:0 6px 24px #0007;display:flex;gap:10px;align-items:center">
-      <span>${esc(text)}</span>${actions.map((a, i) => `<button data-a="${i}" style="font:inherit;background:#fff3;color:#fff;border:1px solid #fff6;border-radius:8px;padding:2px 10px;cursor:pointer">${esc(a.label)}</button>`).join("")}</div>`;
-    bannerHost.shadowRoot.querySelectorAll("button[data-a]").forEach((b) => b.addEventListener("click", () => actions[Number(b.dataset.a)].run()));
+  // ---- the dock: ONE card for everything the extension tells you (progress, results, warnings). Drag it by its title, hide it, collapse it;
+  // it remembers where you put it and always stays fully inside the window, also after the window is resized. ----
+  let bannerHost = null, dock = null;
+  const DOCK_KEY = "msc.dock.pos";
+  const dockStats = { total: 0, t0: 0, last: 0 };
+  function dockClamp() {
+    if (!dock) return; const r = dock.box.getBoundingClientRect(), w = innerWidth, h = innerHeight, m = 8;
+    let x = Math.min(Math.max(m, r.left), Math.max(m, w - r.width - m)), y = Math.min(Math.max(m, r.top), Math.max(m, h - r.height - m));
+    dock.box.style.left = x + "px"; dock.box.style.top = y + "px"; dock.box.style.right = "auto"; dock.box.style.bottom = "auto";
   }
-  const hideBanner = () => { if (bannerHost) bannerHost.shadowRoot.innerHTML = ""; };
+  function dockBuild() {
+    bannerHost = document.createElement("div"); bannerHost.id = "msc-banner-host"; bannerHost.attachShadow({ mode: "open" }); document.documentElement.appendChild(bannerHost);
+    const root = bannerHost.shadowRoot;
+    root.innerHTML = `<style>
+      .box{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:min(380px,calc(100vw - 16px));color:#fff;font:13px/1.45 system-ui,"Segoe UI",sans-serif;border-radius:12px;box-shadow:0 8px 30px #0009;overflow:hidden;background:#2e5fa8;border:1px solid #fff3}
+      .box.ok{background:#1f7a4a}.box.bad{background:#a83232}.box.warn{background:#8a6a12}
+      .bar{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;cursor:grab;user-select:none;background:#0003;touch-action:none}
+      .bar:active{cursor:grabbing}.ttl{flex:1;font-weight:700;letter-spacing:.02em}
+      .ib{all:unset;cursor:pointer;padding:2px 8px;border-radius:6px;background:#fff2}.ib:hover{background:#fff4}.ib:focus-visible{outline:2px solid #fff}
+      .body{padding:10px 12px;display:grid;gap:8px}.box.min .body{display:none}
+      .msg{word-break:break-word}.prog{height:8px;border-radius:99px;background:#0004;overflow:hidden}.prog>i{display:block;height:100%;width:0;background:#fff;transition:width .25s}
+      .meta{display:flex;justify-content:space-between;gap:8px;font-size:12px;opacity:.9;font-variant-numeric:tabular-nums}
+      .acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{font:inherit;background:#fff3;color:#fff;border:1px solid #fff6;border-radius:8px;padding:3px 10px;cursor:pointer}.acts button:hover{background:#fff5}
+      .chip{position:fixed;right:16px;bottom:16px;z-index:2147483646;font:12px system-ui;background:#2e5fa8;color:#fff;border:1px solid #fff4;border-radius:99px;padding:4px 12px;cursor:pointer;display:none;box-shadow:0 4px 14px #0008}
+      @media (prefers-reduced-motion:reduce){.prog>i{transition:none}}</style>
+      <div class="box" id="box" role="status" aria-live="polite"><div class="bar" id="bar"><span class="ttl">MSClassic</span><button class="ib" id="min" title="Collapse or expand" aria-label="Collapse or expand">–</button><button class="ib" id="hide" title="Hide (a small button stays)" aria-label="Hide">×</button></div>
+      <div class="body"><div class="msg" id="msg"></div><div class="prog" id="prog" hidden><i id="fill"></i></div><div class="meta" id="meta" hidden><span id="pc"></span><span id="sp"></span><span id="eta"></span></div><div class="acts" id="acts"></div></div></div>
+      <button class="chip" id="chip">MSClassic</button>`;
+    const box = root.getElementById("box"), bar = root.getElementById("bar"), chip = root.getElementById("chip");
+    dock = { root, box, msg: root.getElementById("msg"), prog: root.getElementById("prog"), fill: root.getElementById("fill"), meta: root.getElementById("meta"), pc: root.getElementById("pc"), sp: root.getElementById("sp"), eta: root.getElementById("eta"), acts: root.getElementById("acts"), chip, hidden: false };
+    try { const p = JSON.parse(localStorage.getItem(DOCK_KEY) || "null"); if (p) { box.style.left = p.x + "px"; box.style.top = p.y + "px"; box.style.right = "auto"; box.style.bottom = "auto"; if (p.min) box.classList.add("min"); } } catch { /* default corner */ }
+    const save = () => { const r = box.getBoundingClientRect(); try { localStorage.setItem(DOCK_KEY, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top), min: box.classList.contains("min") })); } catch { /* ignore */ } };
+    let drag = null;
+    bar.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) return; const r = box.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top }; bar.setPointerCapture(e.pointerId); });
+    bar.addEventListener("pointermove", (e) => { if (!drag) return; box.style.left = e.clientX - drag.dx + "px"; box.style.top = e.clientY - drag.dy + "px"; box.style.right = "auto"; box.style.bottom = "auto"; dockClamp(); });
+    bar.addEventListener("pointerup", () => { if (drag) { drag = null; dockClamp(); save(); } });
+    root.getElementById("min").addEventListener("click", () => { box.classList.toggle("min"); dockClamp(); save(); });
+    root.getElementById("hide").addEventListener("click", () => { dock.hidden = true; box.style.display = "none"; chip.style.display = "block"; });
+    chip.addEventListener("click", () => { dock.hidden = false; box.style.display = ""; chip.style.display = "none"; dockClamp(); });
+    addEventListener("resize", dockClamp);
+  }
+  const fmtDur = (ms) => (ms < 60000 ? Math.round(ms / 1000) + " s" : Math.floor(ms / 60000) + " min " + Math.round((ms % 60000) / 1000) + " s");
+  function banner(text, { kind = "info", actions = [] } = {}) {
+    if (!bannerHost) dockBuild();
+    const d = dock, clean = String(text || "").replace(/^MSClassic:\s*/, "");
+    d.box.classList.remove("ok", "bad", "warn"); if (kind === "ok") d.box.classList.add("ok"); else if (kind === "bad") d.box.classList.add("bad"); else if (kind === "warn") d.box.classList.add("warn");
+    d.msg.textContent = clean;
+    // progress: "scanned 12 of 40: Name", "History 12 of 300", "List page 2 of 5": a bar, the rate and the time left
+    const m = /(\d[\d,]*)\s+of\s+(\d[\d,]*)/i.exec(clean);
+    if (m && kind === "info") {
+      const n = Number(m[1].replace(/,/g, "")), tot = Number(m[2].replace(/,/g, "")), now = Date.now();
+      if (tot !== dockStats.total || n < dockStats.last) { dockStats.total = tot; dockStats.t0 = now; }
+      dockStats.last = n; const el = Math.max(1, now - dockStats.t0), rate = n / (el / 1000), left = rate > 0 ? ((tot - n) / rate) * 1000 : 0;
+      d.prog.hidden = false; d.meta.hidden = false; d.fill.style.width = Math.min(100, (n / tot) * 100).toFixed(1) + "%";
+      d.pc.textContent = Math.round((n / tot) * 100) + "% (" + n + " of " + tot + ")"; d.sp.textContent = n > 1 ? rate.toFixed(rate < 1 ? 2 : 1) + " per s" : ""; d.eta.textContent = n > 1 && n < tot ? "about " + fmtDur(left) + " left" : n >= tot ? "done" : "";
+    } else if (kind !== "info") { d.prog.hidden = true; d.meta.hidden = true; dockStats.total = 0; }
+    d.acts.innerHTML = actions.map((a, i) => `<button data-a="${i}">${esc(a.label)}</button>`).join("");
+    d.acts.querySelectorAll("button[data-a]").forEach((b) => b.addEventListener("click", () => actions[Number(b.dataset.a)].run()));
+    if (!d.hidden) { d.box.style.display = ""; dockClamp(); }
+  }
+  const hideBanner = () => { if (dock) { dock.msg.textContent = ""; dock.prog.hidden = true; dock.meta.hidden = true; dock.acts.innerHTML = ""; if (!dock.hidden) dock.box.style.display = "none"; } };
 
   async function postJob(id, body) { try { await sendToHub(`/api/jobs/${id}`, body); } catch { /* hub off: the page still works */ } }
 
