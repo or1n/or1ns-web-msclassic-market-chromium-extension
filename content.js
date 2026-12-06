@@ -466,6 +466,10 @@
     .stale { color:var(--warn); } .fresh { color:var(--ok); } .never { color:var(--bad); }
     .chip { display:inline-block; font-size:11px; padding:0 6px; background:var(--panel2); border:1px solid var(--line); color:var(--muted); }
     .chip.good { color:var(--ok); border-color:var(--ok); }
+    .hits { width:100%; border-collapse:collapse; font-size:11.5px; table-layout:auto; }
+    .hits th { text-align:left; font-weight:600; color:var(--muted); padding:4px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+    .hits td { padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+    .hits td.price { white-space:nowrap; font-weight:700; } .hits .stats .chip { white-space:nowrap; }
     .hit { padding:6px 8px; border-bottom:1px solid var(--line); display:grid; gap:2px; }
     .hit:last-child { border-bottom:0; }
     .hit__top { display:flex; gap:8px; align-items:baseline; }
@@ -925,13 +929,18 @@
 
     // One found listing, with everything needed to walk to it: price, how long ago, where (channel, room, map), who and the shop name.
     const whereOf = (r) => [r.channel != null ? `Ch ${r.channel}` : null, r.room != null ? `Room ${r.room}` : null, /^free market\s*<\d+>$/i.test(String(r.map_name || "").trim()) ? null : r.map_name].filter(Boolean).join(" \u00b7 ");   // the room is already said: no second "Free Market <n>"
+    // One listing = one table row (compact: the list is a table, the columns are the things you compare). Rows are wrapped by hitTable().
     const hitHtml = ({ name, lvl, href, r, line }) => `
-      <div class="hit" role="listitem">
-        <div class="hit__top"><b class="price">${fmt(r.price)}</b><span class="name" title="${esc(name)}">${esc(name)}${lvl != null ? ` <span class="meta">Lv ${lvl}</span>` : ""}</span>${href ? `<a href="${esc(href)}">open</a>` : ""}</div>
-        ${line ? `<div class="meta">${line}</div>` : ""}
-        <div class="meta">🕒 ${r.listed_at ? "listed " + esc(ago(r.listed_at)) : "listing time unknown"} · 📍 ${esc(whereOf(r) || "place unknown")}</div>
-        <div class="meta">👤 ${r.shop ? esc(r.shop) : "seller unknown"}${r.shop_title ? ` · 🏪 “${esc(r.shop_title)}”` : ""}</div>
-      </div>`;
+      <tr class="hit" role="row">
+        <td class="price">${fmt(r.price)}</td>
+        <td><span class="name" title="${esc(name)}">${esc(name)}</span>${lvl != null ? ` <span class="meta">Lv ${lvl}</span>` : ""}</td>
+        <td class="stats">${line || ""}</td>
+        <td class="meta">${r.listed_at ? esc(ago(r.listed_at)) : "unknown"}</td>
+        <td class="meta">${esc(whereOf(r) || "unknown")}</td>
+        <td class="meta">${r.shop ? esc(r.shop) : "unknown"}${r.shop_title ? `<br>“${esc(r.shop_title)}”` : ""}</td>
+        <td>${href ? `<a href="${esc(href)}">open</a>` : ""}</td>
+      </tr>`;
+    const hitTable = (rows) => `<table class="hits"><thead><tr><th>Price</th><th>Item</th><th>Stats</th><th>Listed</th><th>Where</th><th>Seller / shop</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
     // After "Scan selected": the cheapest listing of every scanned item, cheapest against its usual price first.
     const FRESH_MS = 30 * 60000;
     function renderCheap(found, scanned = found.length) {
@@ -940,7 +949,7 @@
       found.sort((a, b) => (a.ratio ?? 9) - (b.ratio ?? 9));
       const n = found.filter((f) => f.ratio != null && f.ratio < 0.7).length;
       $("#cheapMeta").textContent = `last 30 min · ${found.length} of ${scanned} items have one · ${n} under 70% of usual`;
-      $("#cheapList").innerHTML = found.map((f) => hitHtml({ name: f.name, href: `https://cozy.markets/items/${f.id}`, r: f.r, line: `${f.ratio != null ? `<span class="chip ${f.ratio < 0.7 ? "good" : ""}">${Math.round(f.ratio * 100)}% of usual ${fmt(f.usual)}</span> · ` : ""}${f.count} listings` })).join("");
+      $("#cheapList").innerHTML = hitTable(found.map((f) => hitHtml({ name: f.name, href: `https://cozy.markets/items/${f.id}`, r: f.r, line: `${f.ratio != null ? `<span class="chip ${f.ratio < 0.7 ? "good" : ""}">${Math.round(f.ratio * 100)}% of usual ${fmt(f.usual)}</span> · ` : ""}${f.count} listings` })).join(""));
     }
 
     // Scan: name and category from the item page, listings for the last 24 h, then the hub.
@@ -1133,7 +1142,7 @@
       if (sort === "stat") hits.sort((a, b) => b.total - a.total || a.r.price - b.r.price);
       if (sort === "newest") hits.sort((a, b) => Date.parse(b.r.listed_at || 0) - Date.parse(a.r.listed_at || 0) || a.r.price - b.r.price);
       const label = (x) => STATS.find(([k]) => k === x.stat)?.[1] || x.stat;
-      $("#hResults").innerHTML = hits.length ? hits.slice(0, 100).map(({ it, r, vals }) => hitHtml({ name: it.name, lvl: it.lvl ?? "?", href: `https://cozy.markets/items/${it.id}`, r, line: `${rules.map((x, i) => Number.isFinite(vals[i]) ? `<span class="chip ${vals[i] >= x.min ? "good" : ""}">${esc(label(x))} +${vals[i]}</span>` : "").join(" ")} ${r.slots ?? "?"} slots left${r.qty > 1 ? " · ×" + r.qty : ""}` })).join("") : `<div class="empty">No listing with ${rules.map((x) => `${esc(label(x))} ≥ +${x.min}`).join(hf.match === "any" ? " or " : " and ")} in the last ${winMs / 60000} min. Lower the numbers or widen the time.</div>`;
+      $("#hResults").innerHTML = hits.length ? hitTable(hits.slice(0, 100).map(({ it, r, vals }) => hitHtml({ name: it.name, lvl: it.lvl ?? "?", href: `https://cozy.markets/items/${it.id}`, r, line: `${rules.map((x, i) => Number.isFinite(vals[i]) ? `<span class="chip ${vals[i] >= x.min ? "good" : ""}">${esc(label(x))} +${vals[i]}</span>` : "").join(" ")} ${r.slots ?? "?"} slots${r.qty > 1 ? " · ×" + r.qty : ""}` })).join("")) : `<div class="empty">No listing with ${rules.map((x) => `${esc(label(x))} ≥ +${x.min}`).join(hf.match === "any" ? " or " : " and ")} in the last ${winMs / 60000} min. Lower the numbers or widen the time.</div>`;
       const scannedWin = hunt.windowSec / 60;
       hs(`${hits.length} match(es) · ${hunt.items.length} items scanned (last ${scannedWin} min, ${ago(hunt.scannedAt)})${noStat ? ` · ${noStat} listings show none of these stats` : ""}${winMs / 60000 > scannedWin ? " · widen the scan window to see older listings: scan again" : ""}`, hits.length ? "ok" : "warn");
     }
