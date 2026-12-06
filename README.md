@@ -54,6 +54,6 @@ Classes are chips (Warrior, Mage, Bowman, Thief, Pirate and "Any class" for gear
 - Use subs: Arrow, Box, Buff, Food, Meso Pouch, Other, Pet Food, Potion, Return Scroll, Scroll, Summoning Sack, Throwing Star.
 - Cash subs: Bottom, Cape, Coupon, Earring, Eye Accessory, Face Accessory, Gloves, Hat, Megaphone, Other, Overall, Pet, Pet Equip, Pet Skill, Ring, Scroll, Shoes, Storage, Store Permit, Top, Weapon, Weather Effect.
 - Setup subs: Other. Etc subs: Crafting Material, Gem, Misc, Monster Drop, Ore & Mineral, Other, Quest Item, Stimulator.
-- Classes (`job`): Warrior, Mage, Bowman, Thief, Any.
+- Classes (`job`): Warrior, Mage, Bowman, Thief, Any. Mage is the class (Magician is its first job, like Rogue is for Thief); Pirate is not out yet. Items can list several classes (for example "Warrior/Thief").
 - Levels (`lvl`, bracket start): 0, 10, 20, 30, 40, 50 (50 = 50 and up).
 - Crates (`crate`, under Cash): dec2, blackfriday, nov18, nov4, halloween, launch, founders, aurora.
