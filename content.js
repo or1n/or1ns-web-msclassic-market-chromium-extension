@@ -466,6 +466,8 @@
     .stale { color:var(--warn); } .fresh { color:var(--ok); } .never { color:var(--bad); }
     .chip { display:inline-block; font-size:11px; padding:0 6px; background:var(--panel2); border:1px solid var(--line); color:var(--muted); }
     .chip.good { color:var(--ok); border-color:var(--ok); }
+    .seg2 { display:flex; flex-wrap:wrap; gap:4px; } .seg2 button { border:1px solid var(--line); background:transparent; color:var(--fg); border-radius:999px; padding:3px 10px; cursor:pointer; font:inherit; }
+    .seg2 button.on { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); font-weight:700; }
     .hits { width:100%; border-collapse:collapse; font-size:11.5px; table-layout:auto; }
     .hits th { text-align:left; font-weight:600; color:var(--muted); padding:4px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
     .hits td { padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
@@ -588,6 +590,17 @@
             </section>
 
             <section class="pane" data-pane="hunt" role="tabpanel">
+              <div class="card">
+                <div class="seg2" id="hTabs" role="tablist" aria-label="What to scan">
+                  <button type="button" data-htab="equip" role="tab">Equips</button>
+                  <button type="button" data-htab="weapon" role="tab">Weapons</button>
+                  <button type="button" data-htab="scroll" role="tab">Scrolls</button>
+                  <button type="button" data-htab="cash" role="tab">Cash shop</button>
+                  <button type="button" data-htab="crate" role="tab">Crates</button>
+                  <button type="button" data-htab="use" role="tab">Use items</button>
+                  <button type="button" data-htab="all" role="tab">Scan all</button>
+                </div>
+              </div>
               <div class="card">
                 <h2><span class="step">1</span> Which items <button id="hFromPage" class="mini" title="Copy type, class, level and name from the list open in this tab">Use this page's list</button></h2>
                 <!-- row 1: class and gender -->
@@ -1084,7 +1097,10 @@
       const lo = Number(hf.lvMin) || 0, hi = Number(hf.lvMax) || 0;
       const brackets = hi || lo ? Array.from({ length: Math.min(5, Math.floor(Math.min(hi || 250, 50) / 10)) - Math.min(5, Math.floor(lo / 10)) + 1 }, (_, k) => Math.min(5, Math.floor(lo / 10)) * 10 + k * 10) : [null];
       const out = [];
-      for (const job of jobs) for (const lvl of brackets) out.push({ cat: "Equip", ...(hf.sub ? { sub: hf.sub } : {}), job, ...(lvl != null ? { lvl: String(lvl) } : {}), ...(hf.name.trim() ? { q: hf.name.trim() } : {}) });
+      // the tab sets what is read: equips and weapons (site category Equip), scrolls and use items (Use), cash shop and crates (Cash), or all of them
+      const cats = hf.tab === "all" ? ["Equip", "Use", "Cash"] : hf.tab === "use" ? ["Use"] : hf.tab === "cash" || hf.tab === "crate" ? ["Cash"] : ["Equip"];
+      const qName = hf.tab === "scroll" ? (hf.name.trim() || "Scroll") : hf.name.trim();
+      for (const cat of cats) for (const job of jobs) for (const lvl of brackets) out.push({ cat, ...(hf.sub && cat === "Equip" ? { sub: hf.sub } : {}), ...(hf.tab === "crate" && hf.crate ? { crate: hf.crate } : {}), job, ...(lvl != null && cat === "Equip" ? { lvl: String(lvl) } : {}), ...(qName ? { q: qName } : {}) });
       return out;
     }
     function huntSummary() {
@@ -1106,6 +1122,15 @@
     for (const [id, key] of [["#hSub", "sub"], ["#hLvMin", "lvMin"], ["#hLvMax", "lvMax"], ["#hName", "name"], ["#hMatch", "match"], ["#hSlots", "slots"]]) $(id).addEventListener("change", (e) => { hf[key] = e.target.value; saveHunt(); $("#hList").textContent = huntSummary(); renderHunt(); });
     $("#hKind").addEventListener("change", (e) => { hf.kind = e.target.value; hf.sub = ""; saveHunt(); drawHuntForm(); renderHunt(); });
     root.querySelector("#hJobs").addEventListener("change", () => { hf.jobs = [...root.querySelectorAll("#hJobs [data-job]")].filter((c) => c.checked).map((c) => c.dataset.job); if (!hf.jobs.length) hf.jobs = ["Thief"]; delete hf.job; saveHunt(); drawHuntForm(); renderHunt(); });
+    // the tabs: each one sets what the scan reads, then the form shows it
+    const drawHTabs = () => root.querySelectorAll("#hTabs [data-htab]").forEach((b) => { const on = b.dataset.htab === (hf.tab || "equip"); b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+    root.querySelector("#hTabs").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-htab]"); if (!b) return;
+      hf.tab = b.dataset.htab;
+      if (hf.tab === "weapon") { hf.kind = "weapon"; } else if (hf.tab === "equip") { hf.kind = "gear"; }
+      saveHunt(); drawHTabs(); drawHuntForm(); $("#hList").textContent = huntSummary(); renderHunt();
+    });
+    drawHTabs();
     $("#hAddStat").addEventListener("click", () => { hf.stats.push({ stat: "luk", min: 1 }); saveHunt(); drawHuntForm(); renderHunt(); });
     $("#hFromPage").addEventListener("click", () => {
       const u = new URL(location.href);
