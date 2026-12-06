@@ -247,7 +247,7 @@
       }
       log(resp.ok ? "info" : "warn", `GET ${url.split("?")[0]} -> ${resp.status} (${Math.round(performance.now() - t0)} ms)`);
       if (resp.ok) { extraDelay = Math.max(0, extraDelay - 5); return resp.json(); }
-      if ((resp.status === 429 || resp.status === 503) && attempt < tries) {
+      if ((resp.status === 429 || resp.status === 503 || (resp.status === 403 && attempt <= 3)) && attempt < tries) {   // 403 is often a short bot-check or rate block: wait and retry a few times, politely (no disguise); if it stays, the error says so
         const ra = Number(resp.headers.get("retry-after"));
         const wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : backoff;
         extraDelay = Math.min(1500, extraDelay + 150);
