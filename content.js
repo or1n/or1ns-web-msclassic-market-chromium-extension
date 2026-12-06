@@ -1384,6 +1384,19 @@
           }
         } catch { /* icons optional */ }
         result = { count: ids.length, subs, jobs, max_level: maxLevel };
+      } else if (job.kind === "history-scan") {
+        // The whole price history of many items from meowdb (run on a meowdb page, logged in): the same call as the crate scan, one item at a time, 4 at once.
+        if (location.hostname !== "meowdb.com") throw new Error("open this job on meowdb.com");
+        const mids = (p.meowdb_ids || []).map(Number).filter(Boolean);
+        let n = 0, filed = 0; const failed = [];
+        await pool(mids, 4, async (id) => {
+          if (await checkpoint()) return;
+          const r = await fullHistory(String(id), true);
+          if (r && (r.saved || r.points || r.item_found)) filed++; else failed.push({ id, why: fullHistory.lastError || "no data" });
+          progress(`history ${++n} of ${mids.length}`);
+          await sleep(250);
+        });
+        result = { count: filed, asked: mids.length, failed: failed.slice(0, 30) };
       } else {
         throw new Error(`this extension does not know the job "${job.kind}"`);
       }
