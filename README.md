@@ -38,3 +38,12 @@ From the umbrella repo: `node scripts/sync.mjs "what changed"` checks only the c
 
 ## Hunt (December 2026)
 Classes are chips (Warrior, Mage, Bowman, Thief, Pirate and "Any class" for gear every class can wear), Kind is Weapons or Clothes and gear, upgrade slots sit at the top of the stats card, each stat row has a trash bin and one "+ Add stat" button, the mouse wheel changes a number or dropdown under the pointer, a place reads "Ch X Room X". Job kinds: `list-prices`, `items-scan`, `equip-db`, `history-scan`, `card-scan`, `mesowatch-scan`; a finished job closes its tab.
+
+## What changed (December 2026)
+- One dock: progress, results and the log (Log button) are in one card; the old separate console is gone.
+- Errors are kept across page loads (last 200) and show in the Log.
+- Version line with a Refresh button: compares this extension with the hub's build.
+- Meowdb history runs try each item on its own and retry the failed ones once, so one failure no longer ends a run early.
+- Hunt: class and gender, kind and type, and level range and name each on their own row; tabs for Equips, Weapons, Scrolls, Cash shop, Crates, Use items and Scan all (the Crates tab takes a crate name).
+- Results are tables (one listing per row).
+- Capture messages do not replace a running job's progress in the dock.
