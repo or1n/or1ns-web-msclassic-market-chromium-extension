@@ -584,12 +584,17 @@
             <section class="pane" data-pane="hunt" role="tabpanel">
               <div class="card">
                 <h2><span class="step">1</span> Which items <button id="hFromPage" class="mini" title="Copy type, class, level and name from the list open in this tab">Use this page's list</button></h2>
+                <!-- row 1: class and gender -->
                 <div class="row">
-                  <label class="field">Kind <select id="hKind" aria-label="Weapons or clothes and gear"><option value="gear">Clothes and gear</option><option value="weapon">Weapons</option></select></label>
-                  <label class="field">Type <select id="hSub" aria-label="Equip type"></select></label>
+                  <div class="field grow jobs" id="hJobs" role="group" aria-label="Classes"><span>Class (only what that class can wear)</span><div class="chips"><label class="chipbox"><input type="checkbox" data-job="Warrior"> Warrior</label><label class="chipbox"><input type="checkbox" data-job="Magician"> Mage</label><label class="chipbox"><input type="checkbox" data-job="Bowman"> Bowman</label><label class="chipbox"><input type="checkbox" data-job="Thief"> Thief</label><label class="chipbox"><input type="checkbox" data-job="Pirate"> Pirate</label><label class="chipbox chipbox--any" title="Gear any class can wear: hats, a work glove, earrings"><input type="checkbox" data-job="Any"> Any class</label></div></div>
                   <label class="field">Gender <select id="hGender" aria-label="Gender of the item"><option value="any">Any</option><option value="male">Male</option><option value="female">Female</option></select></label>
-                  <div class="field grow jobs" id="hJobs" role="group" aria-label="Classes"><span>Class</span><div class="chips"><label class="chipbox"><input type="checkbox" data-job="Warrior"> Warrior</label><label class="chipbox"><input type="checkbox" data-job="Magician"> Mage</label><label class="chipbox"><input type="checkbox" data-job="Bowman"> Bowman</label><label class="chipbox"><input type="checkbox" data-job="Thief"> Thief</label><label class="chipbox"><input type="checkbox" data-job="Pirate"> Pirate</label><label class="chipbox chipbox--any" title="Gear any class can wear: hats, a work glove, earrings"><input type="checkbox" data-job="Any"> Any class</label></div></div>
                 </div>
+                <!-- row 2: kind and type -->
+                <div class="row">
+                  <label class="field grow">Kind <select id="hKind" aria-label="Weapons or clothes and gear"><option value="gear">Clothes and gear</option><option value="weapon">Weapons</option></select></label>
+                  <label class="field grow">Type <select id="hSub" aria-label="Equip type"></select></label>
+                </div>
+                <!-- row 3: level range and name -->
                 <div class="row">
                   <label class="field">Level from<input id="hLvMin" type="number" min="0" max="250" step="1" placeholder="0" aria-label="Lowest item level"></label>
                   <label class="field">to<input id="hLvMax" type="number" min="0" max="250" step="1" placeholder="any" aria-label="Highest item level"></label>
