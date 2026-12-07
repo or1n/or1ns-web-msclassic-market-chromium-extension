@@ -1533,10 +1533,12 @@
         if (location.hostname !== "meowdb.com") throw new Error("open this job on meowdb.com");
         const mids = (p.meowdb_ids || []).map(Number).filter(Boolean);
         let n = 0, saved = 0; const failed = [];
-        await pool(mids, 3, async (id) => {
+        // 5 at once with a short pause (about 3 cards a second); a 429 answer slows the rest down instead of failing them
+        let pause = 150;
+        await pool(mids, 5, async (id) => {
           if (await checkpoint()) return;
-          try { const r = await fetch("/msclassic/item-db/" + id, { credentials: "include" }); if (!r.ok) throw new Error("HTTP " + r.status); const html = await r.text(); const res = await sendToHub("/api/meowdb/card", { html, url: location.origin + "/msclassic/item-db/" + id }); if (res && res.ok) saved++; else failed.push(id); } catch (e) { failed.push(id); }
-          progress(`cards ${++n} of ${mids.length}`); await sleep(300);
+          try { const r = await fetch("/msclassic/item-db/" + id, { credentials: "include" }); if (r.status === 429) { pause = Math.min(pause * 2, 3000); throw new Error("HTTP 429"); } if (!r.ok) throw new Error("HTTP " + r.status); const html = await r.text(); const res = await sendToHub("/api/meowdb/card", { html, url: location.origin + "/msclassic/item-db/" + id }); if (res && res.ok) saved++; else failed.push(id); } catch (e) { failed.push(id); }
+          progress(`cards ${++n} of ${mids.length}`); await sleep(pause);
         });
         result = { count: saved, asked: mids.length, failed: failed.slice(0, 30) };
       } else if (job.kind === "history-scan") {
