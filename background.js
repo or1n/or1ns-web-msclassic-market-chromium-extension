@@ -28,7 +28,12 @@ function schedule() {
   chrome.alarms.create("build-check", { periodInMinutes: CHECK_MINUTES });
 }
 
-chrome.runtime.onInstalled.addListener(() => { schedule(); checkBuild(); });
+// After a reload the old page scripts in open tabs are cut off: reload those tabs so they run the new code at once.
+const SITES = ["https://cozy.markets/*", "https://meowdb.com/*", "https://meso.watch/*", "http://127.0.0.1:8770/*"];
+async function refreshTabs() {
+  try { for (const t of await chrome.tabs.query({ url: SITES })) if (t.id != null && !t.discarded) chrome.tabs.reload(t.id).catch(() => {}); } catch { /* no tabs */ }
+}
+chrome.runtime.onInstalled.addListener((d) => { schedule(); checkBuild(); if (d.reason === "update") refreshTabs(); });
 chrome.runtime.onStartup.addListener(() => { schedule(); checkBuild(); });
 chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === "build-check") checkBuild(); });
 
