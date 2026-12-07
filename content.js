@@ -1750,6 +1750,7 @@
   async function autoCard() {
     if (!/meowdb\.com$/.test(location.hostname) || !/\/item-db\/\d+/.test(location.pathname)) return;
     if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
+    if (/msc-job=/.test(location.hash) || jobBanner) return;   // a job page: the job does the reading
     await sleep(1800);
     await fullHistory();
     try {
@@ -1915,7 +1916,7 @@
     statusBar.idle("MSClassic: watching this page", "ok");
     let last = "", stableSince = 0, lastHash = "";
     setInterval(async () => {
-      if (grabbing) return;
+      if (grabbing || jobBanner || /msc-job=/.test(location.hash)) return;   // a batch job reads the site's API: the page itself was read once already
       const here = location.origin + location.pathname + location.search;
       if (here !== last) { last = here; stableSince = Date.now(); lastHash = ""; return; }
       if (document.readyState !== "complete" || !document.body || document.body.innerText.length < 400) return;
