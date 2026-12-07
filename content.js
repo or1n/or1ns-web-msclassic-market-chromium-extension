@@ -170,7 +170,7 @@
   // errors are kept across page loads (the last 200), so a failure from earlier is still there to read
   const ERRKEY = "msc.errors.v1";
   try { for (const e of JSON.parse(localStorage.getItem(ERRKEY) || "[]")) LOGS.push({ t: new Date(e.t), level: "error", msg: String(e.msg) }); } catch { /* none */ }
-  let conHost = null, conRoot = null, conOpenState = false;
+  let conOpenState = false;
   function log(level, msg) {
     const e = { t: new Date(), level, msg: String(msg).slice(0, 400) };
     LOGS.push(e); if (LOGS.length > 600) LOGS.shift();
@@ -1380,7 +1380,7 @@
       @media (prefers-reduced-motion:reduce){.prog>i{transition:none}}</style>
       <div class="box" id="box" role="status" aria-live="polite"><div class="bar" id="bar"><span class="ttl">MSClassic</span><button class="ib" id="min" title="Collapse or expand" aria-label="Collapse or expand">–</button><button class="ib" id="hide" title="Hide (a small button stays)" aria-label="Hide">×</button></div>
       <div class="body"><div class="msg" id="msg"></div><div class="prog" id="prog" hidden><i id="fill"></i></div><div class="meta" id="meta" hidden><span id="pc"></span><span id="sp"></span><span id="eta"></span></div><div class="acts" id="acts"></div>
-      <div class="acts"><button id="logbtn" aria-expanded="false">Log (0)</button></div>
+      <div class="acts"><button id="logbtn" aria-expanded="false">Log (0)</button><span id="siteActs" class="acts"></span></div>
       <div class="lgbox" id="lgbox" hidden><div class="acts"><span id="dst" class="meta"></span><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dcl">Clear</button></div><pre class="lg" id="lg"></pre></div></div></div>
       <button class="chip" id="chip">MSClassic</button>`;
     const box = root.getElementById("box"), bar = root.getElementById("bar"), chip = root.getElementById("chip");
@@ -1395,6 +1395,18 @@
     root.getElementById("hide").addEventListener("click", () => { dock.hidden = true; box.style.display = "none"; chip.style.display = "block"; });
     dock.logBtn = root.getElementById("logbtn"); dock.lgBox = root.getElementById("lgbox"); dock.lg = root.getElementById("lg"); dock.pz = root.getElementById("dpz"); dock.st = root.getElementById("dst");
     dock.logBtn.onclick = () => openConsole(!conOpenState);
+    // the page actions that used to be on the blue bar: here, in the one dock
+    const sa = root.getElementById("siteActs");
+    const mk = (label, title, run) => { const b = document.createElement("button"); b.textContent = label; b.title = title; b.onclick = () => { try { run(); } catch (e) { log("error", e.message); } }; sa.append(b); };
+    if (location.hostname === "meowdb.com" || location.hostname === "cozy.markets" || location.hostname === "meso.watch") {
+      mk("Capture + expand all", "Open every collapsed part of this page, read every tab, then save it", () => grabPage({ expand: true, reason: "manual-expand", force: true }));
+      mk("Walk links", "Visit the pages this page links to in the same section, one after the other, and capture each", () => startWalk());
+      mk("Stop walk", "Stop the walk (what was read is kept)", () => stopWalk());
+    }
+    if (location.hostname === "meowdb.com") {
+      mk("Scan this crate", "Capture the meowdb page of every item of the chosen crate", () => crateWalk(null, false));
+      mk("Scan all missing", "Capture the price history of every item still missing, in every crate", () => crateAll());
+    }
     root.getElementById("dsp").onclick = () => { ctl.stopped = true; ctl.paused = false; log("warn", "stop requested: what was read so far is kept"); };
     root.getElementById("dpz").onclick = () => { ctl.paused = !ctl.paused; log("warn", ctl.paused ? "paused by you" : "resumed"); };
     root.getElementById("dcl").onclick = () => { LOGS.length = 0; paintConsole(); };
@@ -1734,41 +1746,15 @@
   const hashOf = (str) => { let h = 2166136261; for (let i = 0; i < str.length; i += 3) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + ":" + str.length; };
 
   // ---- the banner ----
-  const statusBar = (() => {
-    let el, timer = 0, busy = false;
-    const build = () => {
-      if (el || !document.documentElement) return;
-      el = document.createElement("div"); el.id = "msc-status";
-      el.innerHTML = `<div class="b-row"><span class="b-dot"></span><b class="b-title">MSClassic</b><span class="b-text"></span><span class="b-pct"></span>
-        <button type="button" data-act="grab" title="Open every collapsed part of this page, read every tab, then save it">Capture + expand all</button>
-        <button type="button" data-act="walk" title="Visit the pages this page links to in the same section, one after the other, and capture each">Walk links</button>
-        ${location.hostname === "meowdb.com" ? '<button type="button" data-act="crate" title="Capture the meowdb page (price history included) of every item of one cash shop crate">Crate prices</button>' : ""}
-        <button type="button" data-act="stop" class="b-stop" hidden>Stop</button></div>
-        ${location.hostname === "meowdb.com" ? '<div class="b-crate"><span>Crate:</span><select data-crate-sel aria-label="Cash shop crate"><option>loading the crates…</option></select><button type="button" data-act="crate-go" title="Capture the meowdb page of every item of this crate (price history included)">Scan this crate</button><button type="button" data-act="crate-all" title="Capture the price history of every item still missing, in every crate, one crate after another">Scan all missing</button></div>' : ""}
-        <div class="b-bar" hidden><i></i></div><ul class="b-log"></ul>`;
-      const css = document.createElement("style");
-      css.textContent = `#msc-status{position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:2147483646;width:min(720px,calc(100vw - 24px));font:13px/1.35 system-ui,sans-serif;color:#e8ecf2;background:#1a1f29f2;border:1px solid #3b4657;border-radius:10px;box-shadow:0 8px 28px #0008;padding:6px 10px;backdrop-filter:blur(6px)}
-        #msc-status .b-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap} #msc-status .b-dot{width:9px;height:9px;border-radius:50%;background:#7a8699;flex:none} #msc-statusBar.is-busy .b-dot{background:#f2b01e;animation:mscp 1s infinite} #msc-statusBar.is-ok .b-dot{background:#4cc38a} #msc-statusBar.is-bad .b-dot{background:#ff6b6b}
-        #msc-status .b-text{flex:1;min-width:8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #msc-status .b-pct{font-variant-numeric:tabular-nums;color:#f2b01e;font-weight:700}
-        #msc-status button{font:inherit;font-size:12px;color:#e8ecf2;background:#2a3140;border:1px solid #3b4657;border-radius:6px;padding:2px 8px;cursor:pointer} #msc-status button:hover{border-color:#f2b01e}
-        #msc-status .b-crate{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:12px} #msc-status .b-crate select{flex:1;min-width:0;font:inherit;font-size:12px;color:#e8ecf2;background:#2a3140;border:1px solid #3b4657;border-radius:6px;padding:2px 6px} #msc-status .b-bar{height:5px;margin-top:5px;background:#2a3140;border-radius:3px;overflow:hidden} #msc-status .b-bar i{display:block;height:100%;width:0;background:#f2b01e;transition:width .15s}
-        #msc-status .b-log{list-style:none;margin:5px 0 0;padding:0;max-height:8.5em;overflow:auto;color:#aab4c3;font-size:12px} #msc-status .b-log li::before{content:"✓ ";color:#4cc38a} #msc-status .b-log li.is-bad::before{content:"✕ ";color:#ff6b6b}
-        @keyframes mscp{50%{opacity:.35}}`;
-      document.documentElement.append(css, el);
-      try { mscMovable(el, el.querySelector(".b-title"), "status"); } catch { /* fixed place */ }
-      if (location.hostname === "meowdb.com") (fillCrates = () => hubCall("/api/crate-queue", "GET").then((r) => { const sel = el.querySelector("[data-crate-sel]"); if (!sel) return; if (!r.ok) { sel.innerHTML = "<option value=\"\">the hub has no crate list yet</option>"; return; } sel.innerHTML = r.json.crates.map((c) => `<option value="${c.i}">${c.crate}${c.start ? ` · period ${c.period ?? "-"} · ${String(c.start).slice(0, 10)}` : ""} · ${c.items} items · ${c.complete ? "DONE" : c.done ? `${c.done} done, ${c.todo} to do${c.missing ? `, ${c.missing} no page` : ""}` : "MISSING"}</option>`).join(""); }).catch(() => {}))();
-      el.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (!b) return; if (b.dataset.act === "grab") grabPage({ expand: true, reason: "manual-expand", force: true }); else if (b.dataset.act === "walk") startWalk(); else if (b.dataset.act === "crate" || b.dataset.act === "crate-go") b.dataset.act === "crate-all" ? crateAll() : crateWalk(b.dataset.act === "crate-go" ? el.querySelector("[data-crate-sel]").value : null, e.shiftKey); else if (b.dataset.act === "stop") stopWalk(); });
-    };
-    const q = (s) => el && el.querySelector(s);
-    return {
-      show(text, pct, tone) { build(); if (!el) return; clearTimeout(timer); el.classList.toggle("is-busy", tone === "busy"); el.classList.toggle("is-ok", tone === "ok"); el.classList.toggle("is-bad", tone === "bad"); q(".b-text").textContent = text; q(".b-pct").textContent = pct == null ? "" : Math.round(pct) + "%"; const bar = q(".b-bar"); bar.hidden = pct == null; if (pct != null) bar.firstElementChild.style.width = pct + "%"; busy = tone === "busy"; },
-      log(text, bad) { build(); if (!el) return; const li = document.createElement("li"); li.textContent = text; if (bad) li.className = "is-bad"; const ul = q(".b-log"); ul.append(li); while (ul.children.length > 60) ul.firstChild.remove(); ul.scrollTop = ul.scrollHeight; },
-      clear() { build(); if (el) q(".b-log").innerHTML = ""; },
-      walkButtons(on) { build(); if (!el) return; q(".b-stop").hidden = !on; },
-      idle(text, tone = "ok") { this.show(text, null, tone); },
-      get busy() { return busy; },
-    };
-  })();
+  // One place for everything the extension says: the dock. (The separate blue status bar is gone.)
+  const statusBar = {
+    show(text, pct, tone) { if (pct != null && !/d+s+ofs+d+/.test(text)) text = text + " " + Math.round(pct) + "%"; banner(String(text), { kind: tone === "bad" ? "bad" : tone === "ok" ? "ok" : "info" }); },
+    log(text, bad) { log(bad ? "error" : "info", String(text)); },
+    clear() { },
+    walkButtons() { },
+    idle(text, tone = "ok") { banner(String(text), { kind: tone === "bad" ? "bad" : tone === "ok" ? "ok" : "info" }); },
+    get busy() { return false; },
+  };
 
   // ---- expand everything on the page and read every tab ----
   // Only the page's own content is opened: never the site header, the side menu (jump to a game, music, coffee, log in), footers or pop-up menus.
