@@ -1534,13 +1534,34 @@
         const mids = (p.meowdb_ids || []).map(Number).filter(Boolean);
         let n = 0, saved = 0; const failed = [];
         // 5 at once with a short pause (about 3 cards a second); a 429 answer slows the rest down instead of failing them
-        let pause = 150;
-        await pool(mids, 5, async (id) => {
+        // Adaptive pace: every success shortens the pause a little, a 429 doubles it and the item is tried again (never counted as failed).
+        // Every request has a 20 s time limit, so one hanging page can no longer stop the whole run.
+        let pause = 120; const why = {};
+        const one = async (id) => {
+          for (let attempt = 0; attempt < 4; attempt++) {
+            const ac = new AbortController(), t = setTimeout(() => ac.abort(), 20000);
+            try {
+              const r = await fetch("/msclassic/item-db/" + id, { credentials: "include", signal: ac.signal });
+              if (r.status === 429) { pause = Math.min(pause * 2, 4000); await sleep(pause * 3); continue; }
+              if (!r.ok) return "HTTP " + r.status;
+              const html = await r.text();
+              const res = await sendToHub("/api/meowdb/card", { html, url: location.origin + "/msclassic/item-db/" + id });
+              if (res && res.ok) { pause = Math.max(60, pause * 0.95); return true; }
+              return res?.error || "hub did not save";
+            } catch (e) { if (attempt === 3) return e?.name === "AbortError" ? "time-out" : (e?.message || "error"); await sleep(1000); }
+            finally { clearTimeout(t); }
+          }
+          return "rate limited";
+        };
+        const t0 = Date.now();
+        await pool(mids, 6, async (id) => {
           if (await checkpoint()) return;
-          try { const r = await fetch("/msclassic/item-db/" + id, { credentials: "include" }); if (r.status === 429) { pause = Math.min(pause * 2, 3000); throw new Error("HTTP 429"); } if (!r.ok) throw new Error("HTTP " + r.status); const html = await r.text(); const res = await sendToHub("/api/meowdb/card", { html, url: location.origin + "/msclassic/item-db/" + id }); if (res && res.ok) saved++; else failed.push(id); } catch (e) { failed.push(id); }
-          progress(`cards ${++n} of ${mids.length}`); await sleep(pause);
+          const ok = await one(id);
+          if (ok === true) saved++; else { failed.push(id); why[ok] = (why[ok] || 0) + 1; }
+          const rate = ++n / Math.max(1, (Date.now() - t0) / 1000);
+          progress(`cards ${n} of ${mids.length} · ${saved} saved · ${rate.toFixed(1)}/s`); await sleep(pause);
         });
-        result = { count: saved, asked: mids.length, failed: failed.slice(0, 30) };
+        result = { count: saved, asked: mids.length, failed_count: failed.length, why, failed: failed.slice(0, 30) };
       } else if (job.kind === "history-scan") {
         // The whole price history of many items from meowdb (run on a meowdb page, logged in): the same call as the crate scan, one item at a time, 4 at once.
         if (location.hostname !== "meowdb.com") throw new Error("open this job on meowdb.com");
