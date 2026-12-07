@@ -1404,7 +1404,7 @@
       mk("Stop walk", "Stop the walk (what was read is kept)", () => stopWalk());
     }
     if (location.hostname === "meowdb.com") {
-      mk("Scan this crate", "Capture the meowdb page of every item of the chosen crate", () => crateWalk(null, false));
+      mk("Scan next crate", "Capture the meowdb page of every item of the next crate that is not done yet", async () => { const r = await hubCall("/api/crate-queue", "GET"); const c = r.ok && r.json.crates.find((x) => !x.complete && x.todo > 0); if (c) await crateWalk(c.i, false); else statusBar.idle("Every crate is DONE: nothing to scan", "ok"); });
       mk("Scan all missing", "Capture the price history of every item still missing, in every crate", () => crateAll());
     }
     root.getElementById("dsp").onclick = () => { ctl.stopped = true; ctl.paused = false; log("warn", "stop requested: what was read so far is kept"); };
