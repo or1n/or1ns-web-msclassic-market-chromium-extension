@@ -192,7 +192,7 @@
     const lg = dock.lg, atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30;
     lg.innerHTML = LOGS.slice(-250).map((e) => `<div class="${e.level}">${fmtLine(e).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch]))}</div>`).join("");
     if (atEnd) lg.scrollTop = lg.scrollHeight;
-    conRoot.getElementById("st").textContent = ctl.stopped ? "stopping" : ctl.paused ? "paused" : "";
+    if (dock.st) dock.st.textContent = ctl.stopped ? "stopping" : ctl.paused ? "paused" : "";
   }
   // Pause / resume / stop for a running job: what was read so far is always kept and saved.
   const ctl = { paused: false, stopped: false };
