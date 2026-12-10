@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.30.2",
-  "description": "Scan cozy.markets items (24 h), keep categories and scan times, read meowdb item cards you open, and send everything to the local MSClassic hub. Reloads itself when its files change.",
+  "version": "0.31.0",
+  "description": "Scan cozy.markets items (24 h), keep categories and scan times, read meowdb item cards you open, and send everything to the local MSClassic hub. Reloads itself when its files change, and reads ClassicRank's fashion page (how many wear each Cash Shop item).",
   "permissions": [
     "storage",
     "alarms"
@@ -14,7 +14,8 @@
     "http://127.0.0.1:8770/*",
     "https://kerning.gg/*",
     "https://msclassicfashion.com/*",
-    "https://www.g2g.com/*"
+    "https://www.g2g.com/*",
+    "https://classicrank.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -53,6 +54,15 @@
       ],
       "js": [
         "g2g.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://classicrank.com/fashion*"
+      ],
+      "js": [
+        "classicrank.js"
       ],
       "run_at": "document_idle"
     }
