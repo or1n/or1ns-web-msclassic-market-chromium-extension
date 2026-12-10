@@ -1441,6 +1441,8 @@
     const p = job.params || {};
     ctl.paused = false; ctl.stopped = false; jobBanner = true;
     openConsole(true); log("info", `job ${job.id} (${job.kind}) started`);
+    const awake = (on) => { try { chrome.runtime.sendMessage({ type: "msc-keep-awake", on }); } catch { /* old browser */ } };
+    awake(true);
     log("info", `page: "${document.title}" (${document.readyState}), ${location.host}, online: ${navigator.onLine}`);
     const progress = (t) => {
       log("info", t);
@@ -1604,7 +1606,7 @@
         throw new Error(`this extension does not know the job "${job.kind}"`);
       }
       if (ctl.stopped) result = { ...result, stopped: true };
-      jobBanner = false;
+      jobBanner = false; awake(false);
       log("ok", `job ${job.id} finished${ctl.stopped ? " (stopped, data kept)" : ""}: ${JSON.stringify(result).slice(0, 200)}`);
       await postJob(job.id, { status: "done", progress: ctl.stopped ? "stopped (data kept)" : "done", result });
       const back = job.return_url;
@@ -1613,7 +1615,7 @@
       banner(`MSClassic: saved ${result.count} items to the hub.${back ? " Closing this tab…" : ""}`, { kind: "ok", actions: back ? [{ label: "Stay here", run: () => { cancelled = true; banner(`MSClassic: saved ${result.count} items to the hub.`, { kind: "ok" }); } }, { label: "Back now", run: go }] : [] });
       if (back) setTimeout(go, 3500);
     } catch (err) {
-      jobBanner = false;
+      jobBanner = false; awake(false);
       log("error", `job ${job.id} failed: ${err.message}`);
       await postJob(job.id, { status: "failed", progress: "failed", result: { error: err.message } });
       banner(`MSClassic: the job stopped (${err.message})`, { kind: "bad" });

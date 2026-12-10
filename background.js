@@ -44,6 +44,13 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg && msg.type === "msc-close-tab" && sender.tab && sender.tab.id != null) chrome.tabs.remove(sender.tab.id).catch(() => {});
 });
 
+// While a job runs its tab is pinned and kept from being discarded: tab suspenders and Chrome's memory saver leave pinned tabs alone,
+// so a long job keeps going in the background. Unpinned again when the job ends.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type !== "msc-keep-awake" || sender.tab?.id == null) return;
+  chrome.tabs.update(sender.tab.id, { pinned: !!msg.on, autoDiscardable: !msg.on }).catch(() => {});
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (!msg || msg.type !== "msc-hub" || typeof msg.path !== "string" || !msg.path.startsWith("/api/")) return;
   (async () => {
