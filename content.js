@@ -1489,12 +1489,12 @@
       } else if (job.kind === "cozy-history") {
         // Per item: the all-time market numbers (ever listed, ever sold, medians, volume) and the sales of the last 7 days with their stats.
         // Two at a time, paced by the gate; one item failing never stops the rest.
-        const ids = (p.ids || []).map(Number).filter(Boolean);
-        let n = 0, sales = 0; const failed = [];
+        const ids = (p.ids || []).map(Number).filter(Boolean), off = Number(p.offset) || 0;
+        let n = off, sales = 0; const failed = [];
         await pool(ids, 2, async (id) => {
           if (await checkpoint()) return;
           try { sales += await captureHistory(id); } catch (err) { failed.push(id); }
-          progress(`history ${++n} of ${ids.length} (${sales} sales)`);
+          progress(`history ${++n} of ${off + ids.length} (${sales} sales)`);
         });
         result = { count: ids.length - failed.length, sales, failed: failed.slice(0, 50), rate_limited: rateLimit.hits };
       } else if (job.kind === "equip-db") {
@@ -1630,6 +1630,12 @@
     try { sessionStorage.setItem("msc.job", `msc-job=${m[1]}`); } catch { /* storage blocked */ }
     let job;
     try { job = (await getHub(`/api/jobs/${m[1]}`)).job; } catch { return; }
+    // a history job cut off (extension reloaded, tab closed or suspended) carries on from the item it reached
+    if (job && job.status === "running" && job.kind === "cozy-history") {
+      const done = Number((/history (\d+) of/.exec(job.progress || "") || [])[1] || 0), skip = Math.max(0, done - 2);   // two ran at once: redo the last two
+      job.params = { ...job.params, offset: (job.params.offset || 0) + skip, ids: (job.params.ids || []).slice(skip) };
+      log("info", `job ${job.id} was cut off at ${done}: carrying on`); await sleep(800); runJob(job); return;
+    }
     if (!job || job.status !== "pending") { log("warn", `job ${m[1]} is ${job ? job.status : "unknown to the hub"}: nothing to run`); return; }
     // wait for the page's own script to settle, then run (the site is a single-page app)
     await sleep(800);
