@@ -1484,6 +1484,17 @@
         });
         await sendToHub("/api/ingest", { format: "msclassic-market-v3", source: "cozy.markets", window: windowSec >= 86400 ? "24 hours" : `${windowSec / 60} min`, window_seconds: windowSec, captured_at: new Date().toISOString(), items });
         result = { rate_limited: rateLimit.hits, count: items.length, listings: items.reduce((a, b) => a + b.listings.length, 0), skipped: typeof failed !== "undefined" ? failed : [] };
+      } else if (job.kind === "cozy-history") {
+        // Per item: the all-time market numbers (ever listed, ever sold, medians, volume) and the sales of the last 7 days with their stats.
+        // Two at a time, paced by the gate; one item failing never stops the rest.
+        const ids = (p.ids || []).map(Number).filter(Boolean);
+        let n = 0, sales = 0; const failed = [];
+        await pool(ids, 2, async (id) => {
+          if (await checkpoint()) return;
+          try { sales += await captureHistory(id); } catch (err) { failed.push(id); }
+          progress(`history ${++n} of ${ids.length} (${sales} sales)`);
+        });
+        result = { count: ids.length - failed.length, sales, failed: failed.slice(0, 50), rate_limited: rateLimit.hits };
       } else if (job.kind === "equip-db") {
         // Every equipment item up to a level, per sub category (Claw, Hat, ...): prices, base stats with ranges, icons.
         const subs = p.subs && p.subs.length ? p.subs : ["Claw", "Gloves", "Cape", "Earring", "Hat", "Top", "Bottom", "Overall", "Shoes"];
