@@ -41,7 +41,17 @@ chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === "build-check")
 // calling 127.0.0.1 directly (local network access), but the extension itself is allowed.
 // A finished job closes the tab it was opened in, so you land back on the page that asked for it.
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg && msg.type === "msc-close-tab" && sender.tab && sender.tab.id != null) chrome.tabs.remove(sender.tab.id).catch(() => {});
+  if (!(msg && msg.type === "msc-close-tab" && sender.tab && sender.tab.id != null)) return;
+  // Close the job tab only when the page that asked is still open in ANOTHER tab (focus that one); otherwise this tab
+  // was the asking page itself (it navigated here), so take it back to that page instead of closing it.
+  const id = sender.tab.id, back = msg.back || "";
+  (async () => {
+    const base = back.split("#")[0];
+    const all = base ? await chrome.tabs.query({}) : [];
+    const other = all.find((t) => t.id !== id && t.url && t.url.split("#")[0] === base) || (sender.tab.openerTabId != null ? all.find((t) => t.id === sender.tab.openerTabId) : null);
+    if (other) { await chrome.tabs.update(other.id, { active: true }).catch(() => {}); await chrome.tabs.remove(id).catch(() => {}); }
+    else if (back) await chrome.tabs.update(id, { url: back }).catch(() => {});
+  })();
 });
 
 // While a job runs its tab is pinned and kept from being discarded: tab suspenders and Chrome's memory saver leave pinned tabs alone,
