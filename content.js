@@ -99,8 +99,19 @@
     };
   }
 
+  // item pages go through the same learned pace as the data calls, and a "slow down" (429/503) waits (Retry-After, else longer
+  // each time, up to 2 minutes) and tries the same page again: a scan that hit the limit used to skip every item left in a second
   async function fetchItemPage(id) {
-    const resp = await fetch(`/items/${id}`, { credentials: "same-origin" });
+    let resp, backoff = 5000;
+    for (let attempt = 1; attempt <= 8; attempt++) {
+      await gate();
+      resp = await fetch(`/items/${id}`, { credentials: "same-origin" });
+      if (resp.status !== 429 && resp.status !== 503) { paceEvent(resp.ok ? "ok" : "error", resp.status, `/items/${id}`); break; }
+      const ra = Number(resp.headers.get("retry-after")), wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : backoff;
+      paceEvent("limit", resp.status, `/items/${id}`); noticeRate(wait, `/items/${id}`);
+      log("warn", `item page ${id}: site said slow down (${resp.status}), waiting ${Math.round(wait / 1000)} s (attempt ${attempt} of 8)`);
+      backoff = Math.min(backoff * 2, 120000); await sleep(wait + Math.random() * 1000);
+    }
     if (!resp.ok) throw new Error(`item page ${id}: HTTP ${resp.status}`);
     return readItemPage(new DOMParser().parseFromString(await resp.text(), "text/html"), id);
   }
@@ -1544,7 +1555,7 @@
         const items = [];
         let n = 0;
         const failed = [];
-        await pool(ids, 2, async (id) => {
+        await pool(ids, 1, async (id) => {   // one page at a time: the pace decides the speed
           if (await checkpoint()) return;
           try {
             const page = await fetchItemPage(id);
