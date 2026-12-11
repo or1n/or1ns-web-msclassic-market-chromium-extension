@@ -107,7 +107,26 @@ async function syncMeowdbIcons() {
   } catch (e) { await hubLog("error", `icons: stopped (${e.message})`, { stack: String(e.stack || "").slice(0, 800) }); }
   finally { if (missIds.length) await fetch(`${HUB}/api/icons/meowdb-miss`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: missIds }) }).catch(() => {}); iconSyncRunning = false; await hubLog("info", `icons: done in ${Math.round((Date.now() - t0) / 1000)} s: ${ok} kept, ${miss} not on meowdb, ${fail} failed`); }
 }
+// Skill icons (Buff Watch, BWatcher, skill builds) from meowdb.com, kept in the hub so every app and BWatcher can draw them.
+let skillSyncRunning = false;
+async function syncSkillIcons() {
+  if (skillSyncRunning) return; skillSyncRunning = true; let ok = 0, fail = 0;
+  try {
+    const r = await fetch(`${HUB}/api/icons/skills-needed`, { cache: "no-store" }); if (!r.ok) return;
+    const list = (await r.json()).items || []; if (!list.length) return;
+    await hubLog("info", `skill icons: ${list.length} to read from meowdb.com`);
+    for (const { id, url } of list) {
+      try { const resp = await fetch(url, { cache: "no-store" }); if (!resp.ok) { fail++; continue; } const b = new Uint8Array(await resp.arrayBuffer()); if (!(b[0] === 0x89 && b[1] === 0x50)) { fail++; continue; }
+        let s = ""; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+        const p = await fetch(`${HUB}/api/icons/skill/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data_base64: btoa(s) }) }); if (p.ok) ok++; else fail++;
+      } catch { fail++; }
+      await new Promise((z) => setTimeout(z, 150));
+    }
+  } catch (e) { await hubLog("error", `skill icons: stopped (${e.message})`); }
+  finally { skillSyncRunning = false; if (ok || fail) await hubLog("info", `skill icons: ${ok} kept, ${fail} failed`); }
+}
+setTimeout(syncSkillIcons, 8000);
 chrome.alarms.create("icon-sync", { periodInMinutes: 360 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === "icon-sync" || a.name === "icon-batch") syncMeowdbIcons(); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === "icon-sync" || a.name === "icon-batch") syncMeowdbIcons(); if (a.name === "icon-sync") syncSkillIcons(); });
 chrome.runtime.onMessage.addListener((msg) => { if (msg?.type === "msc-sync-icons") syncMeowdbIcons(); });
 setTimeout(syncMeowdbIcons, 5000);
