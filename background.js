@@ -128,5 +128,13 @@ async function syncSkillIcons() {
 setTimeout(syncSkillIcons, 8000);
 chrome.alarms.create("icon-sync", { periodInMinutes: 360 });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === "icon-sync" || a.name === "icon-batch") syncMeowdbIcons(); if (a.name === "icon-sync") syncSkillIcons(); });
-chrome.runtime.onMessage.addListener((msg) => { if (msg?.type === "msc-sync-icons") syncMeowdbIcons(); });
+chrome.runtime.onMessage.addListener((msg) => { if (msg?.type === "msc-sync-icons") { syncSkillIcons(); syncMeowdbIcons(); } });
+// One click on the extension's toolbar button fetches every missing picture now (skills first, then items); the badge counts down what is left.
+async function iconsLeft() { try { const [a, b] = await Promise.all([fetch(`${HUB}/api/icons/skills-needed`, { cache: "no-store" }).then((r) => r.json()), fetch(`${HUB}/api/icons/meowdb-needed`, { cache: "no-store" }).then((r) => r.json())]); return (a.items || []).length + (b.ids || []).length; } catch { return null; } }
+async function badge() { const n = await iconsLeft(); chrome.action.setBadgeBackgroundColor({ color: n ? "#2e5fa8" : "#2a8a3a" }); chrome.action.setBadgeText({ text: n == null ? "hub?" : n ? (n > 999 ? Math.round(n / 1000) + "k" : String(n)) : "ok" }); chrome.action.setTitle({ title: n == null ? "MSClassic: the hub is not running" : n ? `MSClassic: click to fetch ${n} missing icons` : "MSClassic: all icons saved" }); return n; }
+chrome.action.onClicked.addListener(async () => {
+  chrome.action.setBadgeText({ text: "..." }); const tick = setInterval(badge, 4000);
+  try { await syncSkillIcons(); for (let i = 0; i < 200 && (await iconsLeft()); i++) { await syncMeowdbIcons(); } } finally { clearInterval(tick); badge(); }
+});
+setTimeout(badge, 3000);
 setTimeout(syncMeowdbIcons, 5000);

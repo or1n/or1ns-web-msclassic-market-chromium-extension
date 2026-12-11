@@ -1404,21 +1404,23 @@
   function mscMovable(el, handle, key) {
     if (!el || !handle || el.dataset.mscMovable) return; el.dataset.mscMovable = "1";
     const K = "msc.pos." + key, M = 8;
-    const clamp = () => { const r = el.getBoundingClientRect(); if (!r.width) return; const x = Math.min(Math.max(M, r.left), Math.max(M, innerWidth - r.width - M)), y = Math.min(Math.max(M, r.top), Math.max(M, innerHeight - r.height - M)); if (Math.abs(x - r.left) > 0.5 || Math.abs(y - r.top) > 0.5 || el.style.left) { el.style.left = x + "px"; el.style.top = y + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } };
+    const clamp = () => { fitInside(el, M); const r = el.getBoundingClientRect(); if (!r.width) return; const x = Math.min(Math.max(M, r.left), Math.max(M, innerWidth - r.width - M)), y = Math.min(Math.max(M, r.top), Math.max(M, innerHeight - r.height - M)); if (Math.abs(x - r.left) > 0.5 || Math.abs(y - r.top) > 0.5 || el.style.left) { el.style.left = x + "px"; el.style.top = y + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } };
     try { const p = JSON.parse(localStorage.getItem(K) || "null"); if (p) { el.style.left = p.x + "px"; el.style.top = p.y + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } } catch { /* default place */ }
     handle.style.cursor = "grab"; handle.style.touchAction = "none";
     let drag = null;
     handle.addEventListener("pointerdown", (e) => { if (e.button || e.target.closest("button, select, input, a")) return; const r = el.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top }; try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ } handle.style.cursor = "grabbing"; });
     handle.addEventListener("pointermove", (e) => { if (!drag) return; el.style.left = e.clientX - drag.dx + "px"; el.style.top = e.clientY - drag.dy + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; clamp(); });
     handle.addEventListener("pointerup", () => { if (!drag) return; drag = null; handle.style.cursor = "grab"; clamp(); const r = el.getBoundingClientRect(); try { localStorage.setItem(K, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch { /* ignore */ } });
-    addEventListener("resize", clamp); try { new ResizeObserver(clamp).observe(el); } catch { /* old browser */ }
-    requestAnimationFrame(clamp);
+    addEventListener("resize", clamp); visualViewport?.addEventListener("resize", clamp); try { new ResizeObserver(clamp).observe(el); } catch { /* old browser */ }
+    requestAnimationFrame(clamp); setInterval(clamp, 2000);   // a safety net: whatever moved it (zoom, a page script, a saved place from a bigger window), it comes back inside
   }
+  // never bigger than the window: a surface taller or wider than the window scrolls inside instead of hanging off the edge
+  function fitInside(el, m) { el.style.maxWidth = `calc(100vw - ${2 * m}px)`; el.style.maxHeight = `calc(100vh - ${2 * m}px)`; if (!el.style.overflow) el.style.overflow = "auto"; el.style.boxSizing = "border-box"; }
   let bannerHost = null, dock = null;
   const DOCK_KEY = "msc.dock.pos";
   const dockStats = { total: 0, t0: 0, last: 0 };
   function dockClamp() {
-    if (!dock) return; const r = dock.box.getBoundingClientRect(), w = innerWidth, h = innerHeight, m = 8;
+    if (!dock) return; fitInside(dock.box, 8); const r = dock.box.getBoundingClientRect(), w = innerWidth, h = innerHeight, m = 8;
     let x = Math.min(Math.max(m, r.left), Math.max(m, w - r.width - m)), y = Math.min(Math.max(m, r.top), Math.max(m, h - r.height - m));
     dock.box.style.left = x + "px"; dock.box.style.top = y + "px"; dock.box.style.right = "auto"; dock.box.style.bottom = "auto";
   }
@@ -1472,7 +1474,7 @@
     root.getElementById("dcl").onclick = () => { LOGS.length = 0; paintConsole(); };
     root.getElementById("dcp").onclick = () => { navigator.clipboard?.writeText(LOGS.map(fmtLine).join(String.fromCharCode(10))); log("info", "copied the log to the clipboard"); };
     chip.addEventListener("click", () => { dock.hidden = false; box.style.display = ""; chip.style.display = "none"; dockClamp(); });
-    addEventListener("resize", dockClamp);
+    addEventListener("resize", dockClamp); visualViewport?.addEventListener("resize", dockClamp); try { new ResizeObserver(dockClamp).observe(box); } catch { /* old browser */ } setInterval(dockClamp, 2000);
   }
   const fmtDur = (ms) => (ms < 60000 ? Math.round(ms / 1000) + " s" : Math.floor(ms / 60000) + " min " + Math.round((ms % 60000) / 1000) + " s");
   function banner(text, { kind = "info", actions = [] } = {}) {
