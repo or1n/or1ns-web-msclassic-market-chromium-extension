@@ -132,9 +132,16 @@ chrome.runtime.onMessage.addListener((msg) => { if (msg?.type === "msc-sync-icon
 // One click on the extension's toolbar button fetches every missing picture now (skills first, then items); the badge counts down what is left.
 async function iconsLeft() { try { const [a, b] = await Promise.all([fetch(`${HUB}/api/icons/skills-needed`, { cache: "no-store" }).then((r) => r.json()), fetch(`${HUB}/api/icons/meowdb-needed`, { cache: "no-store" }).then((r) => r.json())]); return (a.items || []).length + (b.ids || []).length; } catch { return null; } }
 async function badge() { const n = await iconsLeft(); chrome.action.setBadgeBackgroundColor({ color: n ? "#2e5fa8" : "#2a8a3a" }); chrome.action.setBadgeText({ text: n == null ? "hub?" : n ? (n > 999 ? Math.round(n / 1000) + "k" : String(n)) : "ok" }); chrome.action.setTitle({ title: n == null ? "MSClassic: the hub is not running" : n ? `MSClassic: click to fetch ${n} missing icons` : "MSClassic: all icons saved" }); return n; }
-chrome.action.onClicked.addListener(async () => {
-  chrome.action.setBadgeText({ text: "..." }); const tick = setInterval(badge, 4000);
-  try { await syncSkillIcons(); for (let i = 0; i < 200 && (await iconsLeft()); i++) { await syncMeowdbIcons(); } } finally { clearInterval(tick); badge(); }
+let gettingAll = false;
+async function getAllIcons() {
+  if (gettingAll) return; gettingAll = true; chrome.action.setBadgeText({ text: "..." }); const tick = setInterval(badge, 4000);
+  try { await syncSkillIcons(); for (let i = 0; i < 200 && (await iconsLeft()); i++) { await syncMeowdbIcons(); } } finally { gettingAll = false; clearInterval(tick); badge(); }
+}
+chrome.action.onClicked.addListener(getAllIcons);
+// the panel's "Get icons" button: start it, or ask how many are left
+chrome.runtime.onMessage.addListener((msg, _s, send) => {
+  if (msg?.type === "msc-get-icons") { getAllIcons(); send({ ok: true }); return; }
+  if (msg?.type === "msc-icons-left") { iconsLeft().then((n) => send({ n, running: gettingAll })); return true; }
 });
 setTimeout(badge, 3000);
 setTimeout(syncMeowdbIcons, 5000);
