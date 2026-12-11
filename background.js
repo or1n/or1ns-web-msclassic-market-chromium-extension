@@ -82,18 +82,22 @@ async function hubLog(level, msg, data) {
 let iconSyncRunning = false;
 async function syncMeowdbIcons() {
   if (iconSyncRunning) return; iconSyncRunning = true;
-  const t0 = Date.now(); let ok = 0, miss = 0, fail = 0, gap = 120;
+  // Chrome stops an idle service worker, so each run reads a batch of 150 and the alarm (every minute) starts the next one;
+  // ids meowdb has no icon for are told to the hub so they are not asked again.
+  const t0 = Date.now(); let ok = 0, miss = 0, fail = 0, gap = 120; const missIds = [];
   try {
     const r = await fetch(`${HUB}/api/icons/meowdb-needed`, { cache: "no-store" }); if (!r.ok) return;
-    const ids = (await r.json()).ids || [];
-    await hubLog("info", `icons: ${ids.length} MSClassic icons to read from cdn.meowdb.com`);
+    const J = await r.json(), left = J.ids || [], ids = left.slice(0, 150);
+    if (!left.length) { chrome.alarms.clear("icon-batch"); return; }
+    chrome.alarms.create("icon-batch", { periodInMinutes: 1 });
+    await hubLog("info", `icons: ${left.length} still to read (${J.saved ?? "?"} saved, ${J.missing ?? "?"} not on meowdb); this batch ${ids.length}`);
     for (const id of ids) {
       let resp;
       try { resp = await fetch(`https://cdn.meowdb.com/icons/${id}.png?v=2`, { cache: "no-store" }); } catch (e) { fail++; gap = Math.min(5000, gap * 2); await hubLog("warn", `icons: ${id} no answer (${e.message}), gap ${gap} ms`); await new Promise((z) => setTimeout(z, gap)); continue; }
       if (resp.status === 429 || resp.status === 403 || resp.status === 503) { fail++; gap = Math.min(10000, gap * 2); await hubLog("warn", `icons: cdn said ${resp.status} at ${id}, gap now ${gap} ms`, { retryAfter: resp.headers.get("retry-after") }); await new Promise((z) => setTimeout(z, gap * 4)); continue; }
-      if (!resp.ok) { miss++; continue; }
+      if (!resp.ok) { miss++; missIds.push(id); continue; }
       const b = new Uint8Array(await resp.arrayBuffer());
-      if (!(b[0] === 0x89 && b[1] === 0x50)) { miss++; continue; }   // not a PNG (an error page)
+      if (!(b[0] === 0x89 && b[1] === 0x50)) { miss++; missIds.push(id); continue; }   // not a PNG (an error page)
       let s = ""; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
       const p = await fetch(`${HUB}/api/icons/meowdb/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data_base64: btoa(s) }) }).catch(() => null);
       if (p?.ok) ok++; else fail++;
@@ -101,9 +105,9 @@ async function syncMeowdbIcons() {
       await new Promise((z) => setTimeout(z, gap));
     }
   } catch (e) { await hubLog("error", `icons: stopped (${e.message})`, { stack: String(e.stack || "").slice(0, 800) }); }
-  finally { iconSyncRunning = false; await hubLog("info", `icons: done in ${Math.round((Date.now() - t0) / 1000)} s: ${ok} kept, ${miss} not on meowdb, ${fail} failed`); }
+  finally { if (missIds.length) await fetch(`${HUB}/api/icons/meowdb-miss`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: missIds }) }).catch(() => {}); iconSyncRunning = false; await hubLog("info", `icons: done in ${Math.round((Date.now() - t0) / 1000)} s: ${ok} kept, ${miss} not on meowdb, ${fail} failed`); }
 }
 chrome.alarms.create("icon-sync", { periodInMinutes: 360 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === "icon-sync") syncMeowdbIcons(); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === "icon-sync" || a.name === "icon-batch") syncMeowdbIcons(); });
 chrome.runtime.onMessage.addListener((msg) => { if (msg?.type === "msc-sync-icons") syncMeowdbIcons(); });
 setTimeout(syncMeowdbIcons, 5000);
