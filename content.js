@@ -1611,8 +1611,8 @@
       await postJob(job.id, { status: "done", progress: ctl.stopped ? "stopped (data kept)" : "done", result });
       const back = job.return_url;
       let cancelled = false;
-      const go = () => { if (cancelled || !back) return; try { chrome.runtime.sendMessage({ type: "msc-close-tab" }); } catch { /* fall back */ } setTimeout(() => { location.href = back; }, 1500); };   // close this tab (you land on the page that asked); if it cannot close, go back
-      banner(`MSClassic: saved ${result.count} items to the hub.${back ? " Closing this tab…" : ""}`, { kind: "ok", actions: back ? [{ label: "Stay here", run: () => { cancelled = true; banner(`MSClassic: saved ${result.count} items to the hub.`, { kind: "ok" }); } }, { label: "Back now", run: go }] : [] });
+      const go = () => { if (cancelled || !back) return; try { chrome.runtime.sendMessage({ type: "msc-close-tab", back }); } catch { location.href = back; } };   // the worker closes this tab when the asking page is open elsewhere, else brings this tab back to it
+      banner(`MSClassic: saved ${result.count} items to the hub.${back ? " Going back…" : ""}`, { kind: "ok", actions: back ? [{ label: "Stay here", run: () => { cancelled = true; banner(`MSClassic: saved ${result.count} items to the hub.`, { kind: "ok" }); } }, { label: "Back now", run: go }] : [] });
       if (back) setTimeout(go, 3500);
     } catch (err) {
       jobBanner = false; awake(false);

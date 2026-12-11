@@ -6,11 +6,19 @@
   if (!/maplestory-classic-world-mesos/.test(location.pathname)) return;
   const HUB = "http://127.0.0.1:8770";
   const q = new URLSearchParams(location.search);
+  const num = (x) => Number(String(x).replace(",", "."));
+  // 1) the category list: one card per server ("Windia [US]") with "From 0.017936 EUR" in its footer
+  // 2) an offer page: "Unit price" / "Price" with a currency
   const read = () => {
-    const t = document.body.innerText;
-    const m = /(?:Unit price|Price)\s*\n?\s*([0-9]+[.,][0-9]+)\s*([A-Z]{3})/i.exec(t);
-    if (!m) return null;
-    return { per_1k: Number(m[1].replace(",", ".")), currency: m[2].toUpperCase() };
+    const want = (q.get("q") || "").toLowerCase();
+    const cards = [...document.querySelectorAll('[aria-label="Product Card"], [role="group"]')].map((c) => {
+      const t = c.innerText || "", m = /From\s*([0-9]+[.,][0-9]+)\s*([A-Z]{3})/.exec(t);
+      return m ? { name: (c.querySelector("a[aria-label]")?.getAttribute("aria-label") || "").replace(/^View\s+/, "") || t.split(/\n/)[0], per_1k: num(m[1]), currency: m[2], sold: Number((/([0-9,]+)\s*Sold/.exec(t)?.[1] || "").replace(/,/g, "")) || null } : null;
+    }).filter(Boolean);
+    const card = cards.find((c) => want && c.name.toLowerCase().includes(want)) || cards[0];
+    if (card) return { per_1k: card.per_1k, currency: card.currency, offer: card.name, sold: card.sold };
+    const m = /(?:Unit price|Price|From)\s*([0-9]+[.,][0-9]+)\s*([A-Z]{3})/i.exec(document.body.innerText);
+    return m ? { per_1k: num(m[1]), currency: m[2].toUpperCase() } : null;
   };
   const hash = /msc-job=([0-9a-f]{10})/.exec(location.hash);
   let tries = 0;
