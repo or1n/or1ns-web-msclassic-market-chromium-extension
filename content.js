@@ -171,8 +171,33 @@
   const ERRKEY = "msc.errors.v1";
   try { for (const e of JSON.parse(localStorage.getItem(ERRKEY) || "[]")) LOGS.push({ t: new Date(e.t), level: "error", msg: String(e.msg) }); } catch { /* none */ }
   let conOpenState = false;
-  function log(level, msg) {
+  // Lines wait here and go to the hub every 3 s (and when the page is hidden), so the full log is on disk to read.
+  const SHIP = []; let shipT = null;
+  function ship(e, data) {
+    SHIP.push({ t: e.t.toISOString(), level: e.level, msg: e.msg, host: location.hostname, page: location.pathname + location.search, step: CUR_STEP || null, data: data ?? undefined, v: EXT_VERSION });
+    if (SHIP.length > 5000) SHIP.splice(0, SHIP.length - 5000);
+    if (!shipT) shipT = setTimeout(flushLog, 3000);
+  }
+  async function flushLog() {
+    shipT = null; if (!SHIP.length) return;
+    const lines = SHIP.splice(0, 1000);
+    try { const r = await hubCall("/api/ext-log", "POST", { lines }); if (!r?.ok) SHIP.unshift(...lines); } catch { SHIP.unshift(...lines); }
+    if (SHIP.length && !shipT) shipT = setTimeout(flushLog, 3000);
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushLog(); });
+  let CUR_STEP = "";
+  const EXT_VERSION = (() => { try { return chrome.runtime.getManifest().version; } catch { return "?"; } })();
+  /** Runs one step of a job with its name, time taken and outcome in the log (start, done or failed with the error and stack). */
+  async function step(name, fn, info) {
+    const prev = CUR_STEP; CUR_STEP = name; const t0 = performance.now();
+    log("debug", `▶ ${name}${info ? " " + JSON.stringify(info).slice(0, 300) : ""}`);
+    try { const r = await fn(); log("debug", `✔ ${name} (${Math.round(performance.now() - t0)} ms)`); return r; }
+    catch (e) { log("error", `✖ ${name} failed after ${Math.round(performance.now() - t0)} ms: ${e?.message || e}`, { stack: String(e?.stack || "").slice(0, 1500) }); throw e; }
+    finally { CUR_STEP = prev; }
+  }
+  function log(level, msg, data) {
     const e = { t: new Date(), level, msg: String(msg).slice(0, 400) };
+    ship({ ...e, msg: String(msg).slice(0, 4000) }, data);
     LOGS.push(e); if (LOGS.length > 600) LOGS.shift();
     if (level === "error") { try { const old = JSON.parse(localStorage.getItem(ERRKEY) || "[]"); old.push({ t: e.t.toISOString(), msg: e.msg }); localStorage.setItem(ERRKEY, JSON.stringify(old.slice(-200))); } catch { /* storage full or blocked */ } }
     try { (level === "error" ? console.error : console.log)("[MSClassic]", e.msg); } catch { /* ignore */ }
@@ -209,11 +234,28 @@
     clearTimeout(barTimer);
     barTimer = setTimeout(() => { if (!ctl.paused) { try { hideBanner(); } catch { /* ignore */ } ctl.stopped = false; } }, 4000);
   }
+  // The pace (gap between requests) is learned in the hub (lib/pace.mjs, /api/pace): every answer is reported, the hub sends back
+  // the new gap. Without the hub the old fixed gap with a small back-off is used.
+  let PACE = null;
+  async function loadPace() {
+    if (PACE) return PACE;
+    try { const r = await hubCall("/api/pace?host=" + encodeURIComponent(location.hostname)); PACE = (r?.json || r?.data || r)?.pace || null; } catch { /* hub off */ }
+    if (!PACE) { PACE = { delay: DELAY_MS, local: true }; log("warn", `pace: hub not reached, fixed ${DELAY_MS} ms gap with back-off`); }
+    else log("info", `pace for ${location.hostname}: ${PACE.delay} ms between requests${PACE.limitAt ? `; slowed down before at ${PACE.limitAt} ms (${PACE.limitAtTs})` : ""}; ${PACE.hits || 0} slow-downs in ${PACE.total || 0} requests`, { pace: PACE });
+    return PACE;
+  }
+  async function paceEvent(kind, status, url) {
+    if (!PACE || PACE.local) { extraDelay = kind === "ok" ? Math.max(0, extraDelay - 5) : Math.min(1500, extraDelay + 150); if (PACE) PACE.delay = DELAY_MS + extraDelay; return; }
+    const before = PACE.delay;
+    try { const r = await hubCall("/api/pace", "POST", { host: location.hostname, kind, status }); const np = (r?.json || r?.data || r)?.pace; if (np) PACE = np; } catch { /* keep the last pace */ }
+    if (PACE.delay !== before) log(kind === "ok" ? "info" : "warn", `pace ${before} → ${PACE.delay} ms: ${PACE.history?.at(-1)?.why || kind}${url ? " (" + String(url).split("?")[0] + ")" : ""}`, { pace: { delay: PACE.delay, limitAt: PACE.limitAt, hits: PACE.hits, okRun: PACE.okRun, statuses: PACE.statuses } });
+  }
   async function gate() {
     touchBar();
+    await loadPace();
     const now = Date.now();
     const wait = Math.max(0, nextSlot - now);
-    nextSlot = Math.max(now, nextSlot) + DELAY_MS + extraDelay;
+    nextSlot = Math.max(now, nextSlot) + PACE.delay;
     if (wait) await sleep(wait);
   }
   // A polite GET: honours Retry-After on 429/503, backs off exponentially, and slows every later request down a little.
@@ -226,16 +268,27 @@
       try { resp = await fetch(url, { credentials: "same-origin" }); }
       catch (e) {
         // the request never got an answer (site down, blocked, offline, or a challenge page): say so, wait and try again
-        log("error", `GET ${url.split("?")[0]} got no answer (${e.message}). Page title: "${document.title}", online: ${navigator.onLine}, attempt ${attempt} of ${tries}`);
+        log("error", `GET ${url.split("?")[0]} got no answer (${e.message}). Page title: "${document.title}", online: ${navigator.onLine}, attempt ${attempt} of ${tries}`, { name: e?.name, stack: String(e?.stack || "").slice(0, 800) });
+        paceEvent("error", null, url);
         if (attempt < tries) { await sleep(Math.min(3000 * attempt, 12000)); continue; }
         throw new Error(`${location.hostname} did not answer (network error or blocked). Open ${location.origin} in this tab and check it loads, then try again.`);
       }
-      log(resp.ok ? "info" : "warn", `GET ${url.split("?")[0]} -> ${resp.status} (${Math.round(performance.now() - t0)} ms)`);
-      if (resp.ok) { extraDelay = Math.max(0, extraDelay - 5); return resp.json(); }
+      // what the site said: status, time, size and the headers that tell about limits, caching and bot checks
+      const H = {}; for (const k of ["retry-after", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset", "content-type", "content-length", "cf-ray", "cf-cache-status", "age", "server"]) { const v = resp.headers.get(k); if (v) H[k] = v; }
+      const ms = Math.round(performance.now() - t0);
+      log(resp.ok ? "info" : "warn", `GET ${url} -> ${resp.status} (${ms} ms, gap ${PACE?.delay ?? DELAY_MS} ms, attempt ${attempt})`, { status: resp.status, ms, headers: H, attempt });
+      // a site that is about to limit us says so in its headers: slow down before the 429
+      const left = Number(H["x-ratelimit-remaining"] ?? H["ratelimit-remaining"]);
+      if (Number.isFinite(left) && left <= 2) { log("warn", `only ${left} requests left in this window (headers): slowing down first`, { headers: H }); paceEvent("limit", "remaining-" + left, url); }
+      if (resp.ok) {
+        // a challenge or login page instead of the data: the request was not really answered
+        if (!/json/i.test(H["content-type"] || "json")) { const txt = await resp.text(); log("error", `expected JSON from ${url.split("?")[0]} but got ${H["content-type"]} (${txt.length} chars): "${txt.replace(/\s+/g, " ").slice(0, 300)}"`, { headers: H }); paceEvent("limit", "challenge", url); if (attempt < tries) { await sleep(PACE?.delay * 4 || 3000); continue; } throw new Error(`${location.hostname} answered with a page instead of data (bot check or login?). Open ${location.origin} in this tab, then try again.`); }
+        paceEvent("ok", resp.status, url); return resp.json();
+      }
       if ((resp.status === 429 || resp.status === 503 || (resp.status === 403 && attempt <= 3)) && attempt < tries) {   // 403 is often a short bot-check or rate block: wait and retry a few times, politely (no disguise); if it stays, the error says so
         const ra = Number(resp.headers.get("retry-after"));
         const wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : backoff;
-        extraDelay = Math.min(1500, extraDelay + 150);
+        paceEvent("limit", resp.status, url);
         noticeRate(wait, url);
         log("warn", `site said slow down (${resp.status}): waiting ${Math.round(wait / 1000)} s, attempt ${attempt} of ${tries}`);
         backoff = Math.min(backoff * 2, 60000);
@@ -325,6 +378,13 @@
   }
 
   // Run tasks with limited parallelism; the gate above still spaces the requests.
+  captureListings = ((f) => (id, ...a) => step(`captureListings ${id}`, () => f(id, ...a)))(captureListings);
+  captureHistory = ((f) => (id, ...a) => step(`captureHistory ${id}`, () => f(id, ...a)))(captureHistory);
+  listItems = ((f) => (params, ...a) => step("listItems", () => f(params, ...a), params))(listItems);
+  itemDetail = ((f) => (id) => step(`itemDetail ${id}`, () => f(id)))(itemDetail);
+  // anything that breaks without being caught still reaches the log
+  window.addEventListener("error", (ev) => log("error", `page error: ${ev.message} at ${ev.filename}:${ev.lineno}`, { stack: String(ev.error?.stack || "").slice(0, 1500) }));
+  window.addEventListener("unhandledrejection", (ev) => log("error", `unhandled: ${ev.reason?.message || ev.reason}`, { stack: String(ev.reason?.stack || "").slice(0, 1500) }));
   async function pool(items, size, worker) {
     let i = 0;
     const lanes = Array.from({ length: Math.min(size, items.length) }, async () => {
