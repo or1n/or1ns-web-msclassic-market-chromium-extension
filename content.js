@@ -1629,22 +1629,24 @@
         if (location.hostname !== "meowdb.com") throw new Error("open this job on meowdb.com");
         const mids = (p.meowdb_ids || []).map(Number).filter(Boolean);
         let n = 0, saved = 0; const failed = [];
-        // 5 at once with a short pause (about 3 cards a second); a 429 answer slows the rest down instead of failing them
-        // Adaptive pace: every success shortens the pause a little, a 429 doubles it and the item is tried again (never counted as failed).
+        // Several at once, each start spaced by meowdb's learned gap (the hub's pace, like cozy.markets); a slow-down is tried again later,
+        // never counted as failed.
         // Every request has a 20 s time limit, so one hanging page can no longer stop the whole run.
-        let pause = 120; const why = {};
+        const why = {};
         const one = async (id) => {
           for (let attempt = 0; attempt < 4; attempt++) {
             const ac = new AbortController(), t = setTimeout(() => ac.abort(), 20000);
             try {
+              await gate();   /* meowdb's own learned gap (hub /api/pace) */
               const r = await fetch("/msclassic/item-db/" + id, { credentials: "include", signal: ac.signal });
-              if (r.status === 429) { pause = Math.min(pause * 2, 4000); await sleep(pause * 3); continue; }
+              if (r.status === 429 || r.status === 503 || r.status === 403) { paceEvent("limit", r.status, "/msclassic/item-db"); await sleep(Math.max(5000, (PACE?.delay || 1000) * 5)); continue; }
+              paceEvent(r.ok ? "ok" : "error", r.status, "/msclassic/item-db");
               if (!r.ok) return "HTTP " + r.status;
               const html = await r.text();
               const res = await sendToHub("/api/meowdb/card", { html, url: location.origin + "/msclassic/item-db/" + id });
-              if (res && res.ok) { pause = Math.max(60, pause * 0.95); return true; }
+              if (res && res.ok) return true;
               return res?.error || "hub did not save";
-            } catch (e) { if (attempt === 3) return e?.name === "AbortError" ? "time-out" : (e?.message || "error"); await sleep(1000); }
+            } catch (e) { if (e?.name !== "AbortError") paceEvent("limit", "blocked", "/msclassic/item-db"); if (attempt === 3) return e?.name === "AbortError" ? "time-out" : (e?.message || "error"); await sleep(e?.name === "AbortError" ? 1000 : 300000); }
             finally { clearTimeout(t); }
           }
           return "rate limited";
@@ -1655,7 +1657,7 @@
           const ok = await one(id);
           if (ok === true) saved++; else { failed.push(id); why[ok] = (why[ok] || 0) + 1; }
           const rate = ++n / Math.max(1, (Date.now() - t0) / 1000);
-          progress(`cards ${n} of ${mids.length} · ${saved} saved · ${rate.toFixed(1)}/s`); await sleep(pause);
+          progress(`cards ${n} of ${mids.length} · ${saved} saved · ${rate.toFixed(1)}/s · gap ${PACE?.delay ?? "?"} ms`);
         });
         result = { count: saved, asked: mids.length, failed_count: failed.length, why, failed: failed.slice(0, 30) };
       } else if (job.kind === "history-scan") {
@@ -1673,8 +1675,7 @@
           if (await checkpoint()) return;
           const why = await one(id);
           if (why !== true) todo.push({ id, why });
-          progress(`history ${++n} of ${mids.length}`);
-          await sleep(250);
+          progress(`history ${++n} of ${mids.length} · gap ${PACE?.delay ?? "?"} ms`);
         });
         const retried = todo.length;
         for (const t of todo.splice(0)) {
@@ -1832,9 +1833,12 @@
       const world = /windia/i.test(wt) ? "Windia" : null;
       let r = null;
       for (let t = 0; t < 4; t++) {      // slow down and try again when meowdb says "too many requests" or has a hiccup
-        r = await fetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=all&interval=day&source=split`, { credentials: "include" });
-        if (r.ok || (r.status < 500 && r.status !== 429)) break;
-        await sleep(1500 * (t + 1));
+        await gate();
+        try { r = await fetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=all&interval=day&source=split`, { credentials: "include" }); }
+        catch { paceEvent("limit", "blocked", "/msclassic/api/item-price-history"); await sleep(300000); continue; }
+        const slow = r.status === 429 || r.status === 503 || r.status === 403; paceEvent(slow ? "limit" : r.ok ? "ok" : "error", r.status, "/msclassic/api/item-price-history");
+        if (r.ok || (r.status < 500 && !slow)) break;
+        await sleep(Math.max(5000, (PACE?.delay || 1000) * 5) * (t + 1));
       }
       if (!r.ok) { fullHistory.lastError = `meowdb answered HTTP ${r.status} for item ${id}`; return null; }
       const json = await r.json();
