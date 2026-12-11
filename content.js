@@ -545,7 +545,7 @@
     // The hub is the shared database: pull items it already knows, so the list is the same everywhere.
     let hubOn = false;
     try {
-      const r = await getHub("/api/items?limit=1000");
+      const r = await getHub("/api/items?limit=20000");
       hubOn = true;
       try { const g = (await getHub("/api/prefs?keys=gender")).prefs?.gender?.value; if (g === "male" || g === "female" || g === "any") prefs.gender = g; } catch { /* hub older than this setting */ }
       for (const h of r.items) {
