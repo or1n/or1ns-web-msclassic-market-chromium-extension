@@ -105,9 +105,10 @@
     let resp, backoff = 5000;
     for (let attempt = 1; attempt <= 8; attempt++) {
       await gate();
-      resp = await fetch(`/items/${id}`, { credentials: "same-origin" });
-      if (resp.status !== 429 && resp.status !== 503) { paceEvent(resp.ok ? "ok" : "error", resp.status, `/items/${id}`); break; }
-      const ra = Number(resp.headers.get("retry-after")), wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : backoff;
+      try { resp = await fetch(`/items/${id}`, { credentials: "same-origin" }); }
+      catch { resp = { status: 429, ok: false, headers: new Headers() }; }   /* blocked (Cloudflare 1015): treat as a slow-down */
+      if (resp.status !== 429 && resp.status !== 503 && resp.status !== 403) { paceEvent(resp.ok ? "ok" : "error", resp.status, `/items/${id}`); break; }
+      const ra = Number(resp.headers.get("retry-after")), wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.max(backoff, 300000);
       paceEvent("limit", resp.status, `/items/${id}`); noticeRate(wait, `/items/${id}`);
       log("warn", `item page ${id}: site said slow down (${resp.status}), waiting ${Math.round(wait / 1000)} s (attempt ${attempt} of 8)`);
       backoff = Math.min(backoff * 2, 120000); await sleep(wait + Math.random() * 1000);
@@ -280,8 +281,10 @@
       catch (e) {
         // the request never got an answer (site down, blocked, offline, or a challenge page): say so, wait and try again
         log("error", `GET ${url.split("?")[0]} got no answer (${e.message}). Page title: "${document.title}", online: ${navigator.onLine}, attempt ${attempt} of ${tries}`, { name: e?.name, stack: String(e?.stack || "").slice(0, 800) });
-        paceEvent("error", null, url);
-        if (attempt < tries) { await sleep(Math.min(3000 * attempt, 12000)); continue; }
+        /* "Failed to fetch" on a site that answers pages is Cloudflare's block (error 1015, no CORS headers): a slow-down, and
+           retrying every few seconds only makes the ban longer; wait for it to lift (5 min, then 10, 20, up to 40) */
+        paceEvent("limit", "blocked", url);
+        if (attempt < tries) { const w = Math.min(300000 * 2 ** (attempt - 1), 2400000); noticeRate(w, url); log("warn", `blocked by ${location.hostname} (rate limit): waiting ${Math.round(w / 60000)} min before trying again`); await sleep(w); continue; }
         throw new Error(`${location.hostname} did not answer (network error or blocked). Open ${location.origin} in this tab and check it loads, then try again.`);
       }
       // what the site said: status, time, size and the headers that tell about limits, caching and bot checks
