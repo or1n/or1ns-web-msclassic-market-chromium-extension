@@ -562,7 +562,7 @@
     root.innerHTML = `<style>${STYLE}</style>
       <div class="panel ${prefs.theme}" style="--scale:${prefs.scale}">
         <header>
-          <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small> <small id="verCheck" class="meta"></small> <button id="verRefresh" class="mini" type="button" title="Check the hub's version again">Refresh</button></div>
+          <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small> <small id="verCheck" class="meta"></small> <button id="verRefresh" class="mini" type="button" title="Check the hub's version again">Refresh</button> <button id="getIcons" class="mini" type="button" title="Save every missing skill and item icon in the hub now">Get icons</button> <small id="iconsLeft" class="meta"></small></div>
           <button id="theme" title="Theme: match browser, dark or light" aria-label="Change theme">◐</button>
           <select id="scale" title="Text size" aria-label="Text size">
             <option value="0.9">A−</option><option value="1">A</option><option value="1.15">A+</option><option value="1.3">A++</option>
@@ -732,6 +732,10 @@
     // version check: is the hub's extension newer than the one running here? (Refresh checks again.)
     const checkVersion = async () => { const out = $("#verCheck"); if (!out) return; out.textContent = "checking…"; try { const h = await getHub("/api/extension/build"); const mine = chrome.runtime.getManifest().version; out.textContent = h.version === mine ? `up to date (v${mine})` : `new version v${h.version} is on the hub: reload the extension at chrome://extensions`; out.className = "meta " + (h.version === mine ? "ok" : "warn"); } catch { out.textContent = "could not reach the hub to check"; } };
     $("#verRefresh")?.addEventListener("click", checkVersion); checkVersion();
+    // icons: how many are still missing in the hub; the button fetches them all (the same as clicking the toolbar button)
+    const iconsLeftNow = async () => { try { const r = await chrome.runtime.sendMessage({ type: "msc-icons-left" }); const el = $("#iconsLeft"); if (el) el.textContent = r?.n == null ? "hub not running" : r.n ? `${r.n} icons missing${r.running ? ", fetching…" : ""}` : "all icons saved"; return r; } catch { return null; } };
+    $("#getIcons")?.addEventListener("click", async () => { try { await chrome.runtime.sendMessage({ type: "msc-get-icons" }); } catch { /* reloading */ } const t = setInterval(async () => { const r = await iconsLeftNow(); if (!r?.running) clearInterval(t); }, 3000); iconsLeftNow(); });
+    iconsLeftNow();
     // Sections: only the ones that make sense on this site, so each site shows its own clear set.
     const mode = /meso\.watch$/.test(location.hostname) ? "meso" : /cozy\.markets$/.test(location.hostname) ? "cozy" : "other";
     const TABS = { cozy: [["items", "Items"], ["hunt", "Hunt"]], meso: [["prices", "Prices"]], other: [] }[mode];   // Tools live in the footer on every site
@@ -1404,18 +1408,21 @@
   function mscMovable(el, handle, key) {
     if (!el || !handle || el.dataset.mscMovable) return; el.dataset.mscMovable = "1";
     const K = "msc.pos." + key, M = 8;
-    const clamp = () => { fitInside(el, M); const r = el.getBoundingClientRect(); if (!r.width) return; const x = Math.min(Math.max(M, r.left), Math.max(M, innerWidth - r.width - M)), y = Math.min(Math.max(M, r.top), Math.max(M, innerHeight - r.height - M)); if (Math.abs(x - r.left) > 0.5 || Math.abs(y - r.top) > 0.5 || el.style.left) { el.style.left = x + "px"; el.style.top = y + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } };
-    try { const p = JSON.parse(localStorage.getItem(K) || "null"); if (p) { el.style.left = p.x + "px"; el.style.top = p.y + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } } catch { /* default place */ }
+    // a surface drawn with CSS zoom (the panel's size setting) has its left/top scaled too: screen places are divided by the zoom
+    // before they are written back, or each check pushed it a little further (it crept to the bottom-right corner)
+    const Z = () => Number(getComputedStyle(el).zoom) || 1;
+    const clamp = () => { fitInside(el, M); const r = el.getBoundingClientRect(); if (!r.width) return; const x = Math.min(Math.max(M, r.left), Math.max(M, innerWidth - r.width - M)), y = Math.min(Math.max(M, r.top), Math.max(M, innerHeight - r.height - M)); if (Math.abs(x - r.left) > 0.5 || Math.abs(y - r.top) > 0.5) { const z = Z(); el.style.left = x / z + "px"; el.style.top = y / z + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } };
+    try { const p = JSON.parse(localStorage.getItem(K) || "null"); if (p) { const z = Z(); el.style.left = p.x / z + "px"; el.style.top = p.y / z + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } } catch { /* default place */ }
     handle.style.cursor = "grab"; handle.style.touchAction = "none";
     let drag = null;
     handle.addEventListener("pointerdown", (e) => { if (e.button || e.target.closest("button, select, input, a")) return; const r = el.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top }; try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ } handle.style.cursor = "grabbing"; });
-    handle.addEventListener("pointermove", (e) => { if (!drag) return; el.style.left = e.clientX - drag.dx + "px"; el.style.top = e.clientY - drag.dy + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; clamp(); });
+    handle.addEventListener("pointermove", (e) => { if (!drag) return; { const z = Z(); el.style.left = (e.clientX - drag.dx) / z + "px"; el.style.top = (e.clientY - drag.dy) / z + "px"; } el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; clamp(); });
     handle.addEventListener("pointerup", () => { if (!drag) return; drag = null; handle.style.cursor = "grab"; clamp(); const r = el.getBoundingClientRect(); try { localStorage.setItem(K, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch { /* ignore */ } });
     addEventListener("resize", clamp); visualViewport?.addEventListener("resize", clamp); try { new ResizeObserver(clamp).observe(el); } catch { /* old browser */ }
     requestAnimationFrame(clamp); setInterval(clamp, 2000);   // a safety net: whatever moved it (zoom, a page script, a saved place from a bigger window), it comes back inside
   }
   // never bigger than the window: a surface taller or wider than the window scrolls inside instead of hanging off the edge
-  function fitInside(el, m) { el.style.maxWidth = `calc(100vw - ${2 * m}px)`; el.style.maxHeight = `calc(100vh - ${2 * m}px)`; if (!el.style.overflow) el.style.overflow = "auto"; el.style.boxSizing = "border-box"; }
+  function fitInside(el, m) { const z = Number(getComputedStyle(el).zoom) || 1; el.style.maxWidth = `${(innerWidth - 2 * m) / z}px`; el.style.maxHeight = `${(innerHeight - 2 * m) / z}px`; if (!el.style.overflow) el.style.overflow = "auto"; el.style.boxSizing = "border-box"; }
   let bannerHost = null, dock = null;
   const DOCK_KEY = "msc.dock.pos";
   const dockStats = { total: 0, t0: 0, last: 0 };
