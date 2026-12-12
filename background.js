@@ -9,7 +9,7 @@ const PACES = {}, NEXT = {};
 async function siteFetch(url, opts = {}) {
   const host = new URL(url).hostname;
   if (!PACES[host]) { try { PACES[host] = (await (await fetch(`${HUB}/api/pace?host=${encodeURIComponent(host)}`, { cache: "no-store" })).json()).pace; } catch { PACES[host] = { delay: 1000 }; } }
-  const now = Date.now(), wait = Math.max(0, (NEXT[host] || 0) - now); NEXT[host] = Math.max(now, NEXT[host] || 0) + (PACES[host].delay || 1000);
+  const wait = takeSlot(host, PACES[host].delay || 1000);
   if (wait) await new Promise((z) => setTimeout(z, wait));
   const report = async (kind, status, waitMs = 0) => { try { const j = await (await fetch(`${HUB}/api/pace`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host, kind, status, wait_ms: waitMs }) })).json(); if (j?.pace) PACES[host] = j.pace; } catch { /* hub off: keep the last pace */ } };
   let r; try { r = await fetch(url, opts); } catch (e) { report("limit", "blocked", 300000); throw e; }
@@ -17,6 +17,19 @@ async function siteFetch(url, opts = {}) {
   report(slow ? "limit" : r.ok || (r.status >= 400 && r.status < 500) ? "ok" : "error", r.status, slow && ra > 0 ? ra * 1000 : 0);
   return r;
 }
+// One clock per site for every tab and this worker: two tabs scanning the same site share one pace instead of each going full speed
+// (each tab used to keep its own, which doubled the speed and got cozy.markets to block us at ever slower gaps). A block seen by one
+// tab holds every tab until it ends.
+const BAN = {};
+function takeSlot(host, delay) {
+  const now = Date.now(), from = Math.max(now, NEXT[host] || 0, BAN[host] || 0);
+  NEXT[host] = from + delay;
+  return from - now;
+}
+chrome.runtime.onMessage.addListener((msg, sender, send) => {
+  if (msg?.type === "msc-slot" && msg.host) { send({ wait: takeSlot(msg.host, Math.max(50, Number(msg.delay) || 1000)) }); return; }
+  if (msg?.type === "msc-ban" && msg.host) { BAN[msg.host] = Math.max(BAN[msg.host] || 0, Number(msg.until) || 0); send({ ok: true }); }
+});
 const CHECK_MINUTES = 1;
 
 async function checkBuild() {
