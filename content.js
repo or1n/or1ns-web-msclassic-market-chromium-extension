@@ -117,7 +117,7 @@
       const ra = Number(resp.headers.get("retry-after")), wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.max(backoff, 300000);
       paceEvent("limit", resp.status, `/items/${id}`, wait); noticeRate(wait, `/items/${id}`);
       log("warn", `item page ${id}: site said slow down (${resp.status}), waiting ${Math.round(wait / 1000)} s (attempt ${attempt} of 8)`);
-      backoff = Math.min(backoff * 2, 120000); await sleep(wait + Math.random() * 1000);
+      backoff = Math.min(backoff * 2, 120000); await rateWait(wait + Math.random() * 1000, Number.isFinite(ra) && ra > 0 ? `the site said to wait ${ra} s (Retry-After)` : `HTTP ${resp.status}, no wait time given, so our rule waits ${Math.round(wait / 60000)} min`);
     }
     if (!resp.ok) throw new Error(`item page ${id}: HTTP ${resp.status}`);
     return readItemPage(new DOMParser().parseFromString(await resp.text(), "text/html"), id);
@@ -243,7 +243,21 @@
   let nextSlot = 0;
   let extraDelay = 0;
   const rateLimit = { hits: 0, lastAt: null, waitedMs: 0 };
-  const noticeRate = (waitMs, url) => { rateLimit.hits++; rateLimit.lastAt = new Date().toISOString(); rateLimit.waitedMs += waitMs; try { banner(`MSClassic: the site asked us to slow down (429, #${rateLimit.hits}). Waiting ${Math.round(waitMs / 1000)} s, then continuing slower.`, { kind: "warn" }); } catch { /* banner not ready */ } try { sendToHub("/api/rate-limits", { host: location.hostname, path: String(url).split("?")[0], wait_ms: waitMs, at: rateLimit.lastAt }); } catch { /* hub off */ } };          // grows after a 429 (too many requests), shrinks again while all is well
+  // A rate-limit wait you can watch: a live countdown in the panel (every second) and in the app that asked (every 10 s), with why it waits that long.
+  let JOB_SAY = null;   /* set while a job runs: sends a line to the app's progress */
+  async function rateWait(ms, why) {
+    if (ms >= 60000) try { chrome.runtime.sendMessage({ type: "msc-ban", host: location.hostname, until: Date.now() + ms }); } catch { /* extension reloading */ }   /* every tab holds too */
+    const end = Date.now() + ms, at = new Date(end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    let lastPost = 0;
+    while (Date.now() < end) {
+      const left = Math.max(0, Math.ceil((end - Date.now()) / 1000)), mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, "0");
+      const t = `Rate limited by ${location.hostname}: ${why}. Trying again in ${mm}:${ss} (at ${at}).`;
+      try { banner(`MSClassic: ${t}`, { kind: "warn" }); } catch { /* panel not ready */ }
+      if (JOB_SAY && Date.now() - lastPost > 10000) { lastPost = Date.now(); try { JOB_SAY(t); } catch { /* hub off */ } }
+      await sleep(Math.min(1000, end - Date.now()));
+    }
+  }
+  const noticeRate = (waitMs, url) => { rateLimit.hits++; rateLimit.lastAt = new Date().toISOString(); rateLimit.waitedMs += waitMs; try { /* the live countdown (rateWait) shows the wait */ } catch { /* banner not ready */ } try { sendToHub("/api/rate-limits", { host: location.hostname, path: String(url).split("?")[0], wait_ms: waitMs, at: rateLimit.lastAt }); } catch { /* hub off */ } };          // grows after a 429 (too many requests), shrinks again while all is well
   // While any scan runs (panel or app job) a small bar offers Pause and Stop; it goes away when the reading is idle.
   let barTimer = null, jobBanner = false;
   function touchBar() {
@@ -283,9 +297,11 @@
   async function gate() {
     touchBar();
     await loadPace();
-    const now = Date.now();
-    const wait = Math.max(0, nextSlot - now);
-    nextSlot = Math.max(now, nextSlot) + PACE.delay;
+    // the slot comes from the extension's one clock per site (background.js), shared by every tab; this tab's own clock only if that is unreachable
+    let wait = null;
+    try { wait = (await chrome.runtime.sendMessage({ type: "msc-slot", host: location.hostname, delay: PACE.delay }))?.wait; } catch { /* extension reloading */ }
+    if (!Number.isFinite(wait)) { const now = Date.now(); wait = Math.max(0, nextSlot - now); nextSlot = Math.max(now, nextSlot) + PACE.delay; }
+    if (wait > 1500) log("info", `waiting ${Math.round(wait / 1000)} s for this site's shared slot (another tab is using it, or a block is running)`);
     if (wait) await sleep(wait);
   }
   // A polite GET: honours Retry-After on 429/503, backs off exponentially, and slows every later request down a little.
@@ -303,7 +319,7 @@
         /* "Failed to fetch" on a site that answers pages is Cloudflare's block (error 1015, no CORS headers): a slow-down, and
            retrying every few seconds only makes the ban longer; wait for it to lift (5 min, then 10, 20, up to 40) */
         const w = Math.min(300000 * 2 ** (attempt - 1), 2400000); paceEvent("limit", "blocked", url, w);
-        if (attempt < tries) { noticeRate(w, url); log("warn", `blocked by ${location.hostname} (rate limit): waiting ${Math.round(w / 60000)} min before trying again`); await sleep(w); continue; }
+        if (attempt < tries) { noticeRate(w, url); log("warn", `blocked by ${location.hostname} (rate limit): waiting ${Math.round(w / 60000)} min before trying again`); await rateWait(w, `blocked, the site gives no wait time, so our rule waits ${Math.round(w / 60000)} min (5, then 10, 20, 40)`); continue; }
         throw new Error(`${location.hostname} did not answer (network error or blocked). Open ${location.origin} in this tab and check it loads, then try again.`);
       }
       // what the site said: status, time, size and the headers that tell about limits, caching and bot checks
@@ -319,13 +335,15 @@
         paceEvent("ok", resp.status, url); return resp.json();
       }
       if ((resp.status === 429 || resp.status === 503 || (resp.status === 403 && attempt <= 3)) && attempt < tries) {   // 403 is often a short bot-check or rate block: wait and retry a few times, politely (no disguise); if it stays, the error says so
-        const ra = Number(resp.headers.get("retry-after"));
-        const wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : backoff;
+        const ra = Number(resp.headers.get("retry-after")), given = Number.isFinite(ra) && ra > 0;
+        // a 403 here is Cloudflare's block (error 1015) already starting: asking again in seconds only makes it longer, so it waits like a block
+        const blockWait = Math.min(300000 * 2 ** (attempt - 1), 2400000);
+        const wait = given ? ra * 1000 : resp.status === 403 ? blockWait : backoff;
         paceEvent("limit", resp.status, url, wait);
         noticeRate(wait, url);
         log("warn", `site said slow down (${resp.status}): waiting ${Math.round(wait / 1000)} s, attempt ${attempt} of ${tries}`);
         backoff = Math.min(backoff * 2, 60000);
-        await sleep(wait + Math.random() * 500);
+        await rateWait(wait + Math.random() * 500, given ? `the site said to wait ${ra} s (Retry-After)` : resp.status === 403 ? `HTTP 403 (a block), no wait time given, so our rule waits ${Math.round(wait / 60000)} min (5, then 10, 20, 40)` : `HTTP ${resp.status}, no wait time given, so our rule waits ${Math.round(wait / 1000)} s (doubling each time)`);
         continue;
       }
       throw new Error(`${url.split("?")[0]}: HTTP ${resp.status}`);
@@ -1579,6 +1597,7 @@
       banner(`MSClassic: ${label}`, { actions: ctl.stopped ? [] : [{ label: ctl.paused ? "Resume" : "Pause", run: () => { ctl.paused = !ctl.paused; progress(t); } }, { label: "Stop and keep what was read", run: () => { ctl.stopped = true; ctl.paused = false; progress(t); } }] });
       postJob(job.id, { progress: ctl.paused ? "paused: " + t : t });
     };
+    JOB_SAY = (t) => postJob(job.id, { progress: t });
     await postJob(job.id, { status: "running", progress: "started" });
     try {
       let result;
