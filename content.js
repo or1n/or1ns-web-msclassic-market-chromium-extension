@@ -36,7 +36,78 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
-  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // ---- h`…`: builds DOM from a template written in this file, with createElement / textContent only ----
+  // Values are never parsed as markup: in text they become text nodes (or the nodes / arrays of nodes they are), in an
+  // attribute they become its text. ?name=${bool} sets or leaves out an attribute; name=${null | false} leaves it out.
+  // put(el, h`…`) replaces what el holds. The static parts are parsed once per template and kept.
+  const H_VOID = new Set(["area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+  const H_RAW = new Set(["style", "script", "textarea", "title"]);
+  const H_ENT = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " ", middot: "·", times: "×", hellip: "…", mdash: "—", ndash: "–", rarr: "→", larr: "←" };
+  const hDecode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e) => (e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : H_ENT[e] ?? m));
+  const H_MARK = "\u0001";
+  const hCache = new WeakMap();
+  // parse: a tree of { t: tag, a: [[name, parts]], c: [...] } | { x: parts } (text) where parts mix strings and value indexes
+  function hParse(strings) {
+    let src = strings[0];
+    for (let i = 1; i < strings.length; i++) src += H_MARK + (i - 1) + H_MARK + strings[i];
+    const parts = (s) => { const out = []; const re = /\u0001(\d+)\u0001/g; let last = 0, m; while ((m = re.exec(s))) { if (m.index > last) out.push(hDecode(s.slice(last, m.index))); out.push(Number(m[1])); last = re.lastIndex; } if (last < s.length) out.push(hDecode(s.slice(last))); return out; };
+    const root = { c: [] }, stack = [root]; let i = 0;
+    const text = (s) => { if (s) stack[stack.length - 1].c.push({ x: parts(s) }); };
+    while (i < src.length) {
+      const lt = src.indexOf("<", i);
+      if (lt < 0) { text(src.slice(i)); break; }
+      text(src.slice(i, lt));
+      if (src.startsWith("<!--", lt)) { i = src.indexOf("-->", lt) + 3; continue; }
+      if (src.startsWith("<!", lt)) { i = src.indexOf(">", lt) + 1; continue; }
+      if (src[lt + 1] === "/") { const gt = src.indexOf(">", lt); const tag = src.slice(lt + 2, gt).trim().toLowerCase(); for (let k = stack.length - 1; k > 0; k--) if (stack[k].t === tag) { stack.length = k; break; } i = gt + 1; continue; }
+      const m = /^<([a-zA-Z][\w:-]*)/.exec(src.slice(lt));
+      if (!m) { text("<"); i = lt + 1; continue; }
+      const node = { t: m[1].toLowerCase(), raw: m[1], a: [], c: [] }; let j = lt + m[0].length;
+      for (;;) {
+        while (/\s/.test(src[j])) j++;
+        if (src[j] === ">" || src[j] === "/" && src[j + 1] === ">" || j >= src.length) break;
+        const an = /^[^\s=>\/]+/.exec(src.slice(j))[0]; j += an.length;
+        while (/\s/.test(src[j])) j++;
+        let val = null;
+        if (src[j] === "=") { j++; while (/\s/.test(src[j])) j++; const q = src[j]; if (q === '"' || q === "'") { const e = src.indexOf(q, j + 1); val = src.slice(j + 1, e); j = e + 1; } else { const v = /^[^\s>]+/.exec(src.slice(j))[0]; val = v; j += v.length; } }
+        node.a.push([an, val == null ? null : parts(val)]);
+      }
+      const selfClose = src[j] === "/"; i = src.indexOf(">", j) + 1;
+      stack[stack.length - 1].c.push(node);
+      if (H_RAW.has(node.t)) { const end = src.toLowerCase().indexOf(`</${node.t}`, i); node.c.push({ x: parts(src.slice(i, end)), rawText: true }); i = src.indexOf(">", end) + 1; continue; }
+      if (!selfClose && !H_VOID.has(node.t)) stack.push(node);
+    }
+    return root.c;
+  }
+  const hText = (v) => (v == null || v === false ? "" : Array.isArray(v) ? v.map(hText).join("") : v instanceof Node ? v.textContent : String(v));
+  function hAdd(parent, v) {
+    if (v == null || v === false || v === true) return;
+    if (Array.isArray(v)) { for (const x of v) hAdd(parent, x); return; }
+    if (v instanceof Node) { parent.appendChild(v); return; }
+    parent.appendChild(document.createTextNode(String(v)));
+  }
+  function hBuild(nodes, values, parent, ns) {
+    for (const n of nodes) {
+      if (n.x) { for (const p of n.x) hAdd(parent, typeof p === "number" ? values[p] : p); continue; }
+      const myNs = n.t === "svg" ? "http://www.w3.org/2000/svg" : ns;
+      const el = myNs ? document.createElementNS(myNs, n.raw) : document.createElement(n.t);
+      for (const [name, val] of n.a) {
+        if (name[0] === "?") { const v = val && val.length === 1 && typeof val[0] === "number" ? values[val[0]] : true; if (v) el.setAttribute(name.slice(1), ""); continue; }
+        if (val == null) { el.setAttribute(name, ""); continue; }
+        if (val.length === 1 && typeof val[0] === "number" && (values[val[0]] == null || values[val[0]] === false)) continue;
+        el.setAttribute(name, val.map((p) => (typeof p === "number" ? hText(values[p]) : p)).join(""));
+      }
+      if (n.t === "textarea") el.value = n.c.map((c) => c.x.map((p) => (typeof p === "number" ? hText(values[p]) : p)).join("")).join("");
+      else if (n.c.length && n.c[0].rawText) el.textContent = n.c[0].x.map((p) => (typeof p === "number" ? hText(values[p]) : p)).join("");
+      else hBuild(n.c, values, el, n.t === "foreignobject" ? null : myNs);
+      parent.appendChild(el);
+    }
+  }
+  const h = (strings, ...values) => {
+    let tree = hCache.get(strings); if (!tree) { tree = hParse(strings); hCache.set(strings, tree); }
+    const f = document.createDocumentFragment(); hBuild(tree, values, f, null); return f;
+  };
+  const put = (el, content) => { if (!el) return; el.replaceChildren(); hAdd(el, content); };
   const slug = (s) => clean(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "item";
   const itemIdOf = (text) => {
     const m = /\/items\/(\d+)/.exec(text) || /^\s*(\d+)\s*$/.exec(text);
@@ -242,7 +313,7 @@
     dock.pz.textContent = ctl.paused ? "Resume" : "Pause";
     if (!conOpenState) return;
     const lg = dock.lg, atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30;
-    lg.innerHTML = LOGS.slice(-250).map((e) => `<div class="${e.level}">${fmtLine(e).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch]))}</div>`).join("");
+    put(lg, LOGS.slice(-250).map((e) => h`<div class="${e.level}">${fmtLine(e)}</div>`));
     if (atEnd) lg.scrollTop = lg.scrollHeight;
     if (dock.st) dock.st.textContent = ctl.stopped ? "stopping" : ctl.paused ? "paused" : "";
   }
@@ -646,7 +717,7 @@
     const host = document.createElement("div");
     host.id = "msc-panel-host";
     const root = host.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${STYLE}</style>
+    put(root, h`<style>${STYLE}</style>
       <div class="panel ${prefs.theme}" style="--scale:${prefs.scale}">
         <header>
           <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small> <small id="verCheck" class="meta"></small> <button id="verRefresh" class="mini" type="button" title="Check the hub's version again">Refresh</button> <button id="getIcons" class="mini" type="button" title="Save every missing skill and item icon in the hub now">Get icons</button> <small id="iconsLeft" class="meta"></small></div>
@@ -803,7 +874,7 @@
           <progress id="prog" value="0" max="1" class="hidden"></progress>
           <div class="status" id="status" role="status" aria-live="polite"></div>
         </footer>
-      </div>`;
+      </div>`);
     document.documentElement.appendChild(host);
     try { mscMovable(root.querySelector(".panel"), root.querySelector("header"), "panel"); } catch { /* fixed place */ }
     // the mouse wheel over a number box or a dropdown changes its value (the page does not scroll while you do)
@@ -834,7 +905,7 @@
       root.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === id)));
     };
     if (!TABS.length) { $("#tabs").hidden = true; $("#toolsBox").open = true; }
-    $("#tabs").innerHTML = TABS.map(([k, label]) => `<button type="button" role="tab" data-tab="${k}">${label}</button>`).join("");
+    put($("#tabs"), TABS.map(([k, label]) => h`<button type="button" role="tab" data-tab="${k}">${label}</button>`));
     $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); });
     if (mode === "meso") {
       const seen = new Set();
@@ -873,7 +944,7 @@
     function fillCats() {
       const used = new Set(catalog.map((x) => x.category));
       const opts = ["All", FAVCAT, ...CATEGORIES.filter((c) => used.has(c) || c === "Other")];
-      $("#cat").innerHTML = opts.map((c) => `<option ${c === prefs.filter ? "selected" : ""}>${esc(c)}</option>`).join("");
+      put($("#cat"), opts.map((c) => h`<option ?selected=${c === prefs.filter}>${c}</option>`));
     }
     $("#sort").value = prefs.sort;
     $("#favs").checked = prefs.favsOnly;
@@ -917,12 +988,12 @@
     const itemsOf = (p) => catalog.filter((it) => (p.cat === "All" || it.category === p.cat) && nameMatchQ(it, p.q));
     const favItems = () => { const m = new Map(); for (const p of allPresets().filter(isFavList)) for (const it of itemsOf(p)) m.set(it.id, it); return [...m.values()]; };
     function renderPresets() {
-      $("#presets").innerHTML = allPresets().map((p) => {
+      put($("#presets"), allPresets().map((p) => {
         const its = itemsOf(p), last = its.filter((i) => i.last_scanned).map((i) => Date.parse(i.last_scanned));
-        return `<div class="prow" role="listitem"><button class="star ${isFavList(p) ? "on" : ""}" data-pfav="${esc(p.id)}" title="Star: include in “Scan favourite lists”" aria-label="Star ${esc(p.name)}" aria-pressed="${isFavList(p)}">★</button>
-          <div style="min-width:0"><div class="name" title="${esc(p.q)}">${esc(p.name)}</div><div class="meta">${its.length} items${last.length ? " · " + (last.length < its.length ? (its.length - last.length) + " never scanned · " : "") + "oldest scan " + esc(ago(new Date(Math.min(...last)).toISOString())) : " · not scanned"}</div></div>
-          <button data-pshow="${esc(p.id)}" title="Show these items in the list below">Show</button><button data-pscan="${esc(p.id)}" class="primary" title="Scan these items now">Scan</button><button data-pdel="${esc(p.id)}" title="Delete this list" aria-label="Delete ${esc(p.name)}">×</button></div>`;
-      }).join("");
+        return h`<div class="prow" role="listitem"><button class="star ${isFavList(p) ? "on" : ""}" data-pfav="${p.id}" title="Star: include in “Scan favourite lists”" aria-label="Star ${p.name}" aria-pressed="${isFavList(p)}">★</button>
+          <div style="min-width:0"><div class="name" title="${p.q}">${p.name}</div><div class="meta">${its.length} items${last.length ? " · " + (last.length < its.length ? (its.length - last.length) + " never scanned · " : "") + "oldest scan " + (ago(new Date(Math.min(...last)).toISOString())) : " · not scanned"}</div></div>
+          <button data-pshow="${p.id}" title="Show these items in the list below">Show</button><button data-pscan="${p.id}" class="primary" title="Scan these items now">Scan</button><button data-pdel="${p.id}" title="Delete this list" aria-label="Delete ${p.name}">×</button></div>`;
+      }));
       const n = allPresets().filter(isFavList).length;
       $("#favScan").textContent = `★ Scan ${n} favourite list${n === 1 ? "" : "s"}`;
       $("#favScan").disabled = !n; $("#favShow").disabled = !n;
@@ -957,19 +1028,19 @@
     function render() {
       const rows = shown();
       let lastGroup = null;
-      $("#list").innerHTML = rows.length ? rows.map((it) => `${prefs.sort === "category" && it.category !== lastGroup ? `<div class="grp">${esc((lastGroup = it.category) || "Other")}</div>` : ""}
+      put($("#list"), rows.length ? rows.map((it) => h`${prefs.sort === "category" && it.category !== lastGroup ? h`<div class="grp">${(lastGroup = it.category) || "Other"}</div>` : ""}
         <div class="item" role="listitem" data-id="${it.id}">
-          <input type="checkbox" data-sel="${it.id}" aria-label="Select ${esc(it.name)}" ${selected.has(it.id) ? "checked" : ""}>
+          <input type="checkbox" data-sel="${it.id}" aria-label="Select ${it.name}" ?checked=${selected.has(it.id)}>
           <button class="star ${it.favorite ? "on" : ""}" data-fav="${it.id}" title="Favourite" aria-label="Favourite">★</button>
           <div style="min-width:0">
-            <div class="name" title="${esc(it.name)}">${esc(it.name)}</div>
-            <div class="meta"><span class="chip">${esc(it.category)}</span> ID ${it.id} · <span class="${freshClass(it)}">scanned ${esc(ago(it.last_scanned))}</span>${it.lowest ? ` · low ${it.lowest.toLocaleString("en-US")}` : ""}</div>
+            <div class="name" title="${it.name}">${it.name}</div>
+            <div class="meta"><span class="chip">${it.category}</span> ID ${it.id} · <span class="${freshClass(it)}">scanned ${ago(it.last_scanned)}</span>${it.lowest ? ` · low ${it.lowest.toLocaleString("en-US")}` : ""}</div>
           </div>
           <div class="row" style="gap:4px">
-            <select data-cat="${it.id}" aria-label="Category for ${esc(it.name)}">${CATEGORIES.map((c) => `<option ${c === it.category ? "selected" : ""}>${c}</option>`).join("")}</select>
-            <button data-del="${it.id}" title="Remove from list" aria-label="Remove ${esc(it.name)}">×</button>
+            <select data-cat="${it.id}" aria-label="Category for ${it.name}">${CATEGORIES.map((c) => h`<option ?selected=${c === it.category}>${c}</option>`)}</select>
+            <button data-del="${it.id}" title="Remove from list" aria-label="Remove ${it.name}">×</button>
           </div>
-        </div>`).join("") : `<div class="empty">Nothing here yet. Open an item list on cozy.markets and press “+ Items on this page”, or type an ID.</div>`;
+        </div>`) : h`<div class="empty">Nothing here yet. Open an item list on cozy.markets and press “+ Items on this page”, or type an ID.</div>`);
       $("#nfCount").textContent = `${rows.length} shown`;
       $("#selCount").textContent = `${selected.size} selected`;
       $("#pageCount").textContent = `${itemsOnThisPage().length} item links on this page`;
@@ -1080,26 +1151,26 @@
     // One found listing, with everything needed to walk to it: price, how long ago, where (channel, room, map), who and the shop name.
     const whereOf = (r) => [r.channel != null ? `Ch ${r.channel}` : null, r.room != null ? `Room ${r.room}` : null, /^free market\s*<\d+>$/i.test(String(r.map_name || "").trim()) ? null : r.map_name].filter(Boolean).join(" \u00b7 ");   // the room is already said: no second "Free Market <n>"
     // One listing = one table row (compact: the list is a table, the columns are the things you compare). Rows are wrapped by hitTable().
-    const hitHtml = ({ name, lvl, href, r, line }) => `
+    const hitHtml = ({ name, lvl, href, r, line }) => h`
       <tr class="hit" role="row">
         <td class="price">${fmt(r.price)}</td>
-        <td><span class="name" title="${esc(name)}">${esc(name)}</span>${lvl != null ? ` <span class="meta">Lv ${lvl}</span>` : ""}</td>
+        <td><span class="name" title="${name}">${name}</span>${lvl != null ? h` <span class="meta">Lv ${lvl}</span>` : ""}</td>
         <td class="stats">${line || ""}</td>
-        <td class="meta">${r.listed_at ? esc(ago(r.listed_at)) : "unknown"}</td>
-        <td class="meta">${esc(whereOf(r) || "unknown")}</td>
-        <td class="meta">${r.shop ? esc(r.shop) : "unknown"}${r.shop_title ? `<br>“${esc(r.shop_title)}”` : ""}</td>
-        <td>${href ? `<a href="${esc(href)}">open</a>` : ""}</td>
+        <td class="meta">${r.listed_at ? (ago(r.listed_at)) : "unknown"}</td>
+        <td class="meta">${whereOf(r) || "unknown"}</td>
+        <td class="meta">${r.shop ? (r.shop) : "unknown"}${r.shop_title ? h`<br>“${r.shop_title}”` : ""}</td>
+        <td>${href ? h`<a href="${href}">open</a>` : ""}</td>
       </tr>`;
-    const hitTable = (rows) => `<table class="hits"><thead><tr><th>Price</th><th>Item</th><th>Stats</th><th>Listed</th><th>Where</th><th>Seller / shop</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    const hitTable = (rows) => h`<table class="hits"><thead><tr><th>Price</th><th>Item</th><th>Stats</th><th>Listed</th><th>Where</th><th>Seller / shop</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
     // After "Scan selected": the cheapest listing of every scanned item, cheapest against its usual price first.
     const FRESH_MS = 30 * 60000;
     function renderCheap(found, scanned = found.length) {
       $("#cheapCard").hidden = false;
-      if (!found.length) { $("#cheapMeta").textContent = "last 30 min"; $("#cheapList").innerHTML = '<div class="empty">Nothing listed in the last 30 minutes for these ' + scanned + ' items. Older listings are usually already taken.</div>'; return; }
+      if (!found.length) { $("#cheapMeta").textContent = "last 30 min"; put($("#cheapList"), h`<div class="empty">Nothing listed in the last 30 minutes for these ${scanned} items. Older listings are usually already taken.</div>`); return; }
       found.sort((a, b) => (a.ratio ?? 9) - (b.ratio ?? 9));
       const n = found.filter((f) => f.ratio != null && f.ratio < 0.7).length;
       $("#cheapMeta").textContent = `last 30 min · ${found.length} of ${scanned} items have one · ${n} under 70% of usual`;
-      $("#cheapList").innerHTML = hitTable(found.map((f) => hitHtml({ name: f.name, href: `https://cozy.markets/items/${f.id}`, r: f.r, line: `${f.ratio != null ? `<span class="chip ${f.ratio < 0.7 ? "good" : ""}">${Math.round(f.ratio * 100)}% of usual ${fmt(f.usual)}</span> · ` : ""}${f.count} listings` })).join(""));
+      put($("#cheapList"), hitTable(found.map((f) => hitHtml({ name: f.name, href: `https://cozy.markets/items/${f.id}`, r: f.r, line: h`${f.ratio != null ? h`<span class="chip ${f.ratio < 0.7 ? "good" : ""}">${Math.round(f.ratio * 100)}% of usual ${fmt(f.usual)}</span> · ` : ""}${f.count} listings` }))));
     }
 
     // Scan: name and category from the item page, listings for the last 24 h, then the hub.
@@ -1214,16 +1285,16 @@
     const hf = (prefs.hunt = Object.assign({ sub: "Bottom", job: "Thief", lvMin: "", lvMax: "", name: "", match: "all", stats: [{ stat: "luk", min: 1 }] }, prefs.hunt || {}));
     if (!Array.isArray(hf.stats) || !hf.stats.length) hf.stats = [{ stat: "luk", min: 1 }];
     const saveHunt = () => savePrefs();
-    $("#hSub").innerHTML = SUBS.map((s) => `<option value="${esc(s)}">${esc(s || "All equip")}</option>`).join("");
+    put($("#hSub"), SUBS.map((s) => h`<option value="${s}">${s || "All equip"}</option>`));
     function drawHuntForm() {
       $("#hGender").value = prefs.gender || "any";
       if (!hf.kind) hf.kind = WEAPON_SUBS.includes(hf.sub) ? "weapon" : "gear"; $("#hKind").value = hf.kind;
-      $("#hSub").innerHTML = '<option value="">All of this kind</option>' + subsOfKind().map((x) => '<option value="' + x + '">' + x + "</option>").join(""); $("#hSub").value = subsOfKind().includes(hf.sub) ? hf.sub : "";
+      put($("#hSub"), [h`<option value="">All of this kind</option>`, subsOfKind().map((x) => h`<option value=${x}>${x}</option>`)]); $("#hSub").value = subsOfKind().includes(hf.sub) ? hf.sub : "";
       { const on = jobsOf(); root.querySelectorAll("#hJobs [data-job]").forEach((c) => { c.checked = on.includes(c.dataset.job); }); } $("#hLvMin").value = hf.lvMin; $("#hLvMax").value = hf.lvMax; $("#hName").value = hf.name; $("#hMatch").value = hf.match; $("#hSlots").value = hf.slots || "";
-      $("#hStats").innerHTML = hf.stats.map((r, i) => `<div class="srow" data-i="${i}">
-        <select data-f="stat" aria-label="Stat ${i + 1}">${STATS.map(([k, l]) => `<option value="${k}"${k === r.stat ? " selected" : ""}>${l}</option>`).join("")}</select>
+      put($("#hStats"), hf.stats.map((r, i) => h`<div class="srow" data-i="${i}">
+        <select data-f="stat" aria-label="Stat ${i + 1}">${STATS.map(([k, l]) => h`<option value="${k}" ?selected=${k === r.stat}>${l}</option>`)}</select>
         <label class="meta">at least +<input data-f="min" type="number" min="0" step="1" value="${r.min}" aria-label="Minimum ${i + 1}"></label>
-        <button type="button" class="trash" data-rm="${i}" title="Remove this stat" aria-label="Remove stat ${i + 1}"${hf.stats.length < 2 ? " disabled" : ""}>🗑</button></div>`).join("");
+        <button type="button" class="trash" data-rm="${i}" title="Remove this stat" aria-label="Remove stat ${i + 1}" ?disabled=${hf.stats.length < 2}>🗑</button></div>`));
       $("#hList").textContent = huntSummary();
     }
     // The list pages this hunt reads: one per class and per 10-level bracket (the site's lvl filter is a bracket start, 50 = 50 and up).
@@ -1283,7 +1354,7 @@
     drawHuntForm();
 
     function renderHunt() {
-      if (!hunt) { $("#hResults").innerHTML = ""; return; }
+      if (!hunt) { put($("#hResults"), ""); return; }
       const rules = hf.stats.filter((r) => r.stat), winMs = Number($("#hWin").value) * 1000, sort = $("#hSort").value;
       const lo = Number(hf.lvMin) || 0, hi = Number(hf.lvMax) || 0;
       const cutoff = Date.now() - winMs;
@@ -1306,7 +1377,7 @@
       if (sort === "stat") hits.sort((a, b) => b.total - a.total || a.r.price - b.r.price);
       if (sort === "newest") hits.sort((a, b) => Date.parse(b.r.listed_at || 0) - Date.parse(a.r.listed_at || 0) || a.r.price - b.r.price);
       const label = (x) => STATS.find(([k]) => k === x.stat)?.[1] || x.stat;
-      $("#hResults").innerHTML = hits.length ? hitTable(hits.slice(0, 100).map(({ it, r, vals }) => hitHtml({ name: it.name, lvl: it.lvl ?? "?", href: `https://cozy.markets/items/${it.id}`, r, line: `${rules.map((x, i) => Number.isFinite(vals[i]) ? `<span class="chip ${vals[i] >= x.min ? "good" : ""}">${esc(label(x))} +${vals[i]}</span>` : "").join(" ")} ${r.slots ?? "?"} slots${r.qty > 1 ? " · ×" + r.qty : ""}` })).join("")) : `<div class="empty">No listing with ${rules.map((x) => `${esc(label(x))} ≥ +${x.min}`).join(hf.match === "any" ? " or " : " and ")} in the last ${winMs / 60000} min. Lower the numbers or widen the time.</div>`;
+      put($("#hResults"), hits.length ? hitTable(hits.slice(0, 100).map(({ it, r, vals }) => hitHtml({ name: it.name, lvl: it.lvl ?? "?", href: `https://cozy.markets/items/${it.id}`, r, line: h`${rules.map((x, i) => Number.isFinite(vals[i]) ? h`<span class="chip ${vals[i] >= x.min ? "good" : ""}">${label(x)} +${vals[i]}</span>` : "").filter(Boolean).flatMap((x, i) => (i ? [" ", x] : [x]))} ${r.slots ?? "?"} slots${r.qty > 1 ? " · ×" + r.qty : ""}` }))) : h`<div class="empty">No listing with ${rules.map((x) => `${(label(x))} ≥ +${x.min}`).join(hf.match === "any" ? " or " : " and ")} in the last ${winMs / 60000} min. Lower the numbers or widen the time.</div>`);
       const scannedWin = hunt.windowSec / 60;
       hs(`${hits.length} match(es) · ${hunt.items.length} items scanned (last ${scannedWin} min, ${ago(hunt.scannedAt)})${noStat ? ` · ${noStat} listings show none of these stats` : ""}${winMs / 60000 > scannedWin ? " · widen the scan window to see older listings: scan again" : ""}`, hits.length ? "ok" : "warn");
     }
@@ -1521,7 +1592,7 @@
   function dockBuild() {
     bannerHost = document.createElement("div"); bannerHost.id = "msc-banner-host"; bannerHost.attachShadow({ mode: "open" }); document.documentElement.appendChild(bannerHost);
     const root = bannerHost.shadowRoot;
-    root.innerHTML = `<style>
+    put(root, h`<style>
       .box{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:min(380px,calc(100vw - 16px));color:#fff;font:13px/1.45 system-ui,"Segoe UI",sans-serif;border-radius:12px;box-shadow:0 8px 30px #0009;overflow:hidden;background:#2e5fa8;border:1px solid #fff3}
       .box.ok{background:#1f7a4a}.box.bad{background:#a83232}.box.warn{background:#8a6a12}
       .bar{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;cursor:grab;user-select:none;background:#0003;touch-action:none}
@@ -1538,7 +1609,7 @@
       <div class="body"><div class="msg" id="msg"></div><div class="prog" id="prog" hidden><i id="fill"></i></div><div class="meta" id="meta" hidden><span id="pc"></span><span id="sp"></span><span id="eta"></span></div><div class="acts" id="acts"></div>
       <div class="acts"><button id="logbtn" aria-expanded="false">Log (0)</button><span id="siteActs" class="acts"></span></div>
       <div class="lgbox" id="lgbox" hidden><div class="acts"><span id="dst" class="meta"></span><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dcl">Clear</button></div><pre class="lg" id="lg"></pre></div></div></div>
-      <button class="chip" id="chip">MSClassic</button>`;
+      <button class="chip" id="chip">MSClassic</button>`);
     const box = root.getElementById("box"), bar = root.getElementById("bar"), chip = root.getElementById("chip");
     dock = { root, box, msg: root.getElementById("msg"), prog: root.getElementById("prog"), fill: root.getElementById("fill"), meta: root.getElementById("meta"), pc: root.getElementById("pc"), sp: root.getElementById("sp"), eta: root.getElementById("eta"), acts: root.getElementById("acts"), chip, hidden: false };
     xstore.get(DOCK_KEY).then((p) => { if (p) { box.style.left = p.x + "px"; box.style.top = p.y + "px"; box.style.right = "auto"; box.style.bottom = "auto"; if (p.min) box.classList.add("min"); } });
@@ -1585,11 +1656,11 @@
       d.prog.hidden = false; d.meta.hidden = false; d.fill.style.width = Math.min(100, (n / tot) * 100).toFixed(1) + "%";
       d.pc.textContent = Math.round((n / tot) * 100) + "% (" + n + " of " + tot + ")"; d.sp.textContent = n > 1 ? rate.toFixed(rate < 1 ? 2 : 1) + " per s" : ""; d.eta.textContent = n > 1 && n < tot ? "about " + fmtDur(left) + " left" : n >= tot ? "done" : "";
     } else if (kind !== "info") { d.prog.hidden = true; d.meta.hidden = true; dockStats.total = 0; }
-    d.acts.innerHTML = actions.map((a, i) => `<button data-a="${i}">${esc(a.label)}</button>`).join("");
+    put(d.acts, actions.map((a, i) => h`<button data-a="${i}">${a.label}</button>`));
     d.acts.querySelectorAll("button[data-a]").forEach((b) => b.addEventListener("click", () => actions[Number(b.dataset.a)].run()));
     if (!d.hidden) { d.box.style.display = ""; dockClamp(); }
   }
-  const hideBanner = () => { if (dock) { dock.msg.textContent = ""; dock.prog.hidden = true; dock.meta.hidden = true; dock.acts.innerHTML = ""; if (!dock.hidden) dock.box.style.display = "none"; } };
+  const hideBanner = () => { if (dock) { dock.msg.textContent = ""; dock.prog.hidden = true; dock.meta.hidden = true; put(dock.acts, ""); if (!dock.hidden) dock.box.style.display = "none"; } };
 
   async function postJob(id, body) { try { await sendToHub(`/api/jobs/${id}`, body); } catch { /* hub off: the page still works */ } }
 
