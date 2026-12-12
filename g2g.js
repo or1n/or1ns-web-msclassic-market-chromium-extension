@@ -4,7 +4,6 @@
 (() => {
   const hubPost = async (path, body) => { try { const r = await chrome.runtime.sendMessage({ type: "msc-hub", path, method: "POST", body }); if (r) return r; } catch { /* fall through */ } return { ok: false }; };
   if (!/maplestory-classic-world-mesos/.test(location.pathname)) return;
-  const HUB = "http://127.0.0.1:8770";
   const q = new URLSearchParams(location.search);
   const num = (x) => Number(String(x).replace(",", "."));
   // 1) the category list: one card per server ("Windia [US]") with "From 0.017936 EUR" in its footer

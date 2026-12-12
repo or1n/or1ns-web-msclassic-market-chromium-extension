@@ -1231,7 +1231,7 @@
           await uploadMissingIcons(out.map((o) => o.item_id).filter(Boolean));
           let sold = 0; for (const o of out) { try { status(`History: ${o.item_name}`); sold += await captureHistory(o.item_id); } catch { /* history is optional */ } }
           status(`Saved to the hub: ${out.length} item(s), ${listings} listings, ${sold} sales seen.`, "ok");
-        } catch (hubErr) {
+        } catch {
           const stamp = new Date().toISOString().replace(/[:.]/g, "-");
           download(out.length === 1 ? `cozy-${out[0].item_id}-${slug(out[0].item_name)}-24h-${stamp}.json` : `cozy-scan-${out.length}-items-24h-${stamp}.json`, JSON.stringify(payload, null, 2));
           status(`Hub not reachable, saved a file instead: ${listings} listings.`, "warn");
@@ -1727,7 +1727,7 @@
         let n = off, sales = 0; const failed = [];
         await pool(ids, 2, async (id) => {
           if (await checkpoint()) return;
-          try { sales += await captureHistory(id); } catch (err) { failed.push(id); }
+          try { sales += await captureHistory(id); } catch { failed.push(id); }
           progress(`history ${++n} of ${off + ids.length} (${sales} sales)`);
         });
         result = { count: ids.length - failed.length, sales, failed: failed.slice(0, 50), rate_limited: rateLimit.hits };
