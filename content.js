@@ -109,7 +109,7 @@
       catch { resp = { status: 429, ok: false, headers: new Headers() }; }   /* blocked (Cloudflare 1015): treat as a slow-down */
       if (resp.status !== 429 && resp.status !== 503 && resp.status !== 403) { paceEvent(resp.ok ? "ok" : "error", resp.status, `/items/${id}`); break; }
       const ra = Number(resp.headers.get("retry-after")), wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.max(backoff, 300000);
-      paceEvent("limit", resp.status, `/items/${id}`); noticeRate(wait, `/items/${id}`);
+      paceEvent("limit", resp.status, `/items/${id}`, wait); noticeRate(wait, `/items/${id}`);
       log("warn", `item page ${id}: site said slow down (${resp.status}), waiting ${Math.round(wait / 1000)} s (attempt ${attempt} of 8)`);
       backoff = Math.min(backoff * 2, 120000); await sleep(wait + Math.random() * 1000);
     }
@@ -256,11 +256,23 @@
     else log("info", `pace for ${location.hostname}: ${PACE.delay} ms between requests${PACE.limitAt ? `; slowed down before at ${PACE.limitAt} ms (${PACE.limitAtTs})` : ""}; ${PACE.hits || 0} slow-downs in ${PACE.total || 0} requests`, { pace: PACE });
     return PACE;
   }
-  async function paceEvent(kind, status, url) {
+  async function paceEvent(kind, status, url, waitMs = 0) {
+    if (kind === "error" && status >= 400 && status < 500 && status !== 403 && status !== 429) kind = "ok";   /* 404 and the like: the site answered fine, the item just is not there */
     if (!PACE || PACE.local) { extraDelay = kind === "ok" ? Math.max(0, extraDelay - 5) : Math.min(1500, extraDelay + 150); if (PACE) PACE.delay = DELAY_MS + extraDelay; return; }
     const before = PACE.delay;
-    try { const r = await hubCall("/api/pace", "POST", { host: location.hostname, kind, status }); const np = (r?.json || r?.data || r)?.pace; if (np) PACE = np; } catch { /* keep the last pace */ }
+    try { const r = await hubCall("/api/pace", "POST", { host: location.hostname, kind, status, wait_ms: waitMs }); const np = (r?.json || r?.data || r)?.pace; if (np) PACE = np; } catch { /* keep the last pace */ }
     if (PACE.delay !== before) log(kind === "ok" ? "info" : "warn", `pace ${before} → ${PACE.delay} ms: ${PACE.history?.at(-1)?.why || kind}${url ? " (" + String(url).split("?")[0] + ")" : ""}`, { pace: { delay: PACE.delay, limitAt: PACE.limitAt, hits: PACE.hits, okRun: PACE.okRun, statuses: PACE.statuses } });
+  }
+  // Every request to a site goes through here (or getJson / fetchItemPage, which do the same): the extension decides the speed from what
+  // it learned for that site (hub /api/pace), whatever app or button asked. A slow-down answer is reported with its Retry-After.
+  async function siteFetch(url, opts = {}) {
+    await gate();
+    let r;
+    try { r = await fetch(url, opts); }
+    catch (e) { if (e?.name !== "AbortError") paceEvent("limit", "blocked", String(url), 300000); throw e; }
+    const slow = r.status === 429 || r.status === 503 || r.status === 403, ra = Number(r.headers.get("retry-after"));
+    paceEvent(slow ? "limit" : r.ok ? "ok" : "error", r.status, String(url), slow && Number.isFinite(ra) && ra > 0 ? ra * 1000 : 0);
+    return r;
   }
   async function gate() {
     touchBar();
@@ -283,8 +295,8 @@
         log("error", `GET ${url.split("?")[0]} got no answer (${e.message}). Page title: "${document.title}", online: ${navigator.onLine}, attempt ${attempt} of ${tries}`, { name: e?.name, stack: String(e?.stack || "").slice(0, 800) });
         /* "Failed to fetch" on a site that answers pages is Cloudflare's block (error 1015, no CORS headers): a slow-down, and
            retrying every few seconds only makes the ban longer; wait for it to lift (5 min, then 10, 20, up to 40) */
-        paceEvent("limit", "blocked", url);
-        if (attempt < tries) { const w = Math.min(300000 * 2 ** (attempt - 1), 2400000); noticeRate(w, url); log("warn", `blocked by ${location.hostname} (rate limit): waiting ${Math.round(w / 60000)} min before trying again`); await sleep(w); continue; }
+        const w = Math.min(300000 * 2 ** (attempt - 1), 2400000); paceEvent("limit", "blocked", url, w);
+        if (attempt < tries) { noticeRate(w, url); log("warn", `blocked by ${location.hostname} (rate limit): waiting ${Math.round(w / 60000)} min before trying again`); await sleep(w); continue; }
         throw new Error(`${location.hostname} did not answer (network error or blocked). Open ${location.origin} in this tab and check it loads, then try again.`);
       }
       // what the site said: status, time, size and the headers that tell about limits, caching and bot checks
@@ -302,7 +314,7 @@
       if ((resp.status === 429 || resp.status === 503 || (resp.status === 403 && attempt <= 3)) && attempt < tries) {   // 403 is often a short bot-check or rate block: wait and retry a few times, politely (no disguise); if it stays, the error says so
         const ra = Number(resp.headers.get("retry-after"));
         const wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : backoff;
-        paceEvent("limit", resp.status, url);
+        paceEvent("limit", resp.status, url, wait);
         noticeRate(wait, url);
         log("warn", `site said slow down (${resp.status}): waiting ${Math.round(wait / 1000)} s, attempt ${attempt} of ${tries}`);
         backoff = Math.min(backoff * 2, 60000);
@@ -1040,7 +1052,7 @@
         for (const id of ids.filter((x) => missing.has(x))) {
           try {
             await gate();
-            const blob = await (await fetch(`/api/icons/${id}.png`, { credentials: "same-origin" })).blob();
+            const blob = await (await siteFetch(`/api/icons/${id}.png`, { credentials: "same-origin" })).blob();
             const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
             await sendToHub(`/api/icons/${id}`, { data_base64: b64, source_url: `https://cozy.markets/api/icons/${id}.png` });
           } catch { /* an icon is optional */ }
@@ -1113,7 +1125,7 @@
         // everything the page loaded (scripts and stylesheets, from the browser's own cache) and its visible text: more than a screenshot could show
         const sources = [];
         const urls = [...new Set([...document.scripts].map((s) => s.src).filter(Boolean).concat([...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href)))].filter((u) => u.startsWith(location.origin));
-        for (const u of urls.slice(0, 60)) { try { const r = await fetch(u, { credentials: "same-origin" }); if (!r.ok) continue; const t = await r.text(); if (t.length < 4e6) sources.push({ url: u, kind: u.split("?")[0].endsWith(".css") ? "style" : "script", text: t }); } catch { /* cross-origin or gone */ } }
+        for (const u of urls.slice(0, 60)) { try { const r = await siteFetch(u, { credentials: "same-origin" }); if (!r.ok) continue; const t = await r.text(); if (t.length < 4e6) sources.push({ url: u, kind: u.split("?")[0].endsWith(".css") ? "style" : "script", text: t }); } catch { /* cross-origin or gone */ } }
         const net = await getKey(NET_KEY, netBuffer);
         const res = await sendToHub("/api/research/capture", {
           site: location.hostname, url: location.href, title: document.title, reason: "manual",
@@ -1312,7 +1324,7 @@
           for (const h of hunt.items.filter((x) => missing.has(x.id))) {
             try {
               await gate();
-              const blob = await (await fetch(`/api/icons/${h.id}.png`, { credentials: "same-origin" })).blob();
+              const blob = await (await siteFetch(`/api/icons/${h.id}.png`, { credentials: "same-origin" })).blob();
               const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
               await sendToHub(`/api/icons/${h.id}`, { data_base64: b64, source_url: `https://cozy.markets/api/icons/${h.id}.png` });
             } catch { /* icon is optional */ }
@@ -1604,7 +1616,7 @@
           const missing = new Set((await getHub("/api/icons/missing?limit=2000")).ids);
           for (const id of ids.filter((i) => missing.has(i))) {
             try {
-              const blob = await (await fetch(`/api/icons/${id}.png`, { credentials: "same-origin" })).blob();
+              const blob = await (await siteFetch(`/api/icons/${id}.png`, { credentials: "same-origin" })).blob();
               const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
               await sendToHub(`/api/icons/${id}`, { data_base64: b64, source_url: `https://cozy.markets/api/icons/${id}.png` });
             } catch { /* icon is optional */ }
@@ -1618,8 +1630,8 @@
         for (const g of gids) {
           if (await checkpoint()) break;
           const id = "basil:" + String(g).padStart(8, "0"); let live = null, hist = null;
-          try { const r = await fetch("/data/live-item/Classic%20World/" + encodeURIComponent(id) + ".json"); if (r.ok) live = await r.json(); } catch { /* none */ }
-          if (p.history !== false) { try { const r = await fetch("/data/markets/Classic%20World/item/" + id.replace(":", "_") + ".json"); if (r.ok) hist = (await r.json()).history || null; } catch { /* none */ } }
+          try { const r = await siteFetch("/data/live-item/Classic%20World/" + encodeURIComponent(id) + ".json"); if (r.ok) live = await r.json(); } catch { /* none */ }
+          if (p.history !== false) { try { const r = await siteFetch("/data/markets/Classic%20World/item/" + id.replace(":", "_") + ".json"); if (r.ok) hist = (await r.json()).history || null; } catch { /* none */ } }
           if (live || hist) { try { const res = await sendToHub("/api/mesowatch/item", { id, rows: live?.rows || null, history: hist }); if (res && res.matched) { ok++; rows += res.listings || 0; days += res.days || 0; } } catch { failed.push(g); } } else failed.push(g);
           progress(`meso.watch ${++n} of ${gids.length}`); await sleep(900);
         }
@@ -1637,16 +1649,14 @@
           for (let attempt = 0; attempt < 4; attempt++) {
             const ac = new AbortController(), t = setTimeout(() => ac.abort(), 20000);
             try {
-              await gate();   /* meowdb's own learned gap (hub /api/pace) */
-              const r = await fetch("/msclassic/item-db/" + id, { credentials: "include", signal: ac.signal });
-              if (r.status === 429 || r.status === 503 || r.status === 403) { paceEvent("limit", r.status, "/msclassic/item-db"); await sleep(Math.max(5000, (PACE?.delay || 1000) * 5)); continue; }
-              paceEvent(r.ok ? "ok" : "error", r.status, "/msclassic/item-db");
+              const r = await siteFetch("/msclassic/item-db/" + id, { credentials: "include", signal: ac.signal });
+              if (r.status === 429 || r.status === 503 || r.status === 403) { const ra = Number(r.headers.get("retry-after")); await sleep(Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.max(5000, (PACE?.delay || 1000) * 5)); continue; }
               if (!r.ok) return "HTTP " + r.status;
               const html = await r.text();
               const res = await sendToHub("/api/meowdb/card", { html, url: location.origin + "/msclassic/item-db/" + id });
               if (res && res.ok) return true;
               return res?.error || "hub did not save";
-            } catch (e) { if (e?.name !== "AbortError") paceEvent("limit", "blocked", "/msclassic/item-db"); if (attempt === 3) return e?.name === "AbortError" ? "time-out" : (e?.message || "error"); await sleep(e?.name === "AbortError" ? 1000 : 300000); }
+            } catch (e) { if (attempt === 3) return e?.name === "AbortError" ? "time-out" : (e?.message || "error"); await sleep(e?.name === "AbortError" ? 1000 : 300000); }
             finally { clearTimeout(t); }
           }
           return "rate limited";
@@ -1827,16 +1837,15 @@
   async function fullHistory(givenId, quiet) {
     const id = givenId || (location.pathname.match(/\/item-db\/(\d+)/) || [])[1]; if (!id) return null;
     try {
-      if (worldText === null) { const wr = await fetch("/msclassic/api/me/market-world", { credentials: "include" }); worldText = wr.ok ? await wr.text() : ""; }
+      if (worldText === null) { const wr = await siteFetch("/msclassic/api/me/market-world", { credentials: "include" }); worldText = wr.ok ? await wr.text() : ""; }
       const wt = worldText;
       if (/zenith/i.test(wt) && !/windia/i.test(wt)) { if (!quiet) statusBar.log("Account is on Zenith: price history skipped (Windia only)"); return null; }
       const world = /windia/i.test(wt) ? "Windia" : null;
       let r = null;
       for (let t = 0; t < 4; t++) {      // slow down and try again when meowdb says "too many requests" or has a hiccup
-        await gate();
-        try { r = await fetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=all&interval=day&source=split`, { credentials: "include" }); }
-        catch { paceEvent("limit", "blocked", "/msclassic/api/item-price-history"); await sleep(300000); continue; }
-        const slow = r.status === 429 || r.status === 503 || r.status === 403; paceEvent(slow ? "limit" : r.ok ? "ok" : "error", r.status, "/msclassic/api/item-price-history");
+        try { r = await siteFetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=all&interval=day&source=split`, { credentials: "include" }); }
+        catch { await sleep(300000); continue; }
+        const slow = r.status === 429 || r.status === 503 || r.status === 403;
         if (r.ok || (r.status < 500 && !slow)) break;
         await sleep(Math.max(5000, (PACE?.delay || 1000) * 5) * (t + 1));
       }
@@ -1949,7 +1958,7 @@
       const sources = [];
       for (let i = 0; i < Math.min(urls.length, 120); i++) {
         const u = urls[i]; step(`Reading ${u.split("?")[0].endsWith(".css") ? "stylesheet" : "script"} ${i + 1} of ${Math.min(urls.length, 120)}: ${u.split("/").pop().slice(0, 40)}`, 40 + 30 * ((i + 1) / Math.min(urls.length, 120)));
-        try { const r = await fetch(u, { credentials: "same-origin" }); if (!r.ok) continue; const t = await r.text(); if (t.length < 4e6) sources.push({ url: u, kind: u.split("?")[0].endsWith(".css") ? "style" : "script", text: t }); } catch { /* cross-origin or gone */ }
+        try { const r = await siteFetch(u, { credentials: "same-origin" }); if (!r.ok) continue; const t = await r.text(); if (t.length < 4e6) sources.push({ url: u, kind: u.split("?")[0].endsWith(".css") ? "style" : "script", text: t }); } catch { /* cross-origin or gone */ }
       }
       step(`Read ${sources.length} script and style files`, 72);
       const net = await getKey(NET_KEY, netBuffer);
