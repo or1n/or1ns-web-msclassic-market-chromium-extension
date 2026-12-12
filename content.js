@@ -187,7 +187,16 @@
   const LOGS = [];
   // errors are kept across page loads (the last 200), so a failure from earlier is still there to read
   const ERRKEY = "msc.errors.v1";
-  try { for (const e of JSON.parse(localStorage.getItem(ERRKEY) || "[]")) LOGS.push({ t: new Date(e.t), level: "error", msg: String(e.msg) }); } catch { /* none */ }
+  // the extension's own storage (chrome.storage.local): the site's localStorage is readable by the site's scripts, so nothing of ours goes there
+  const xstore = {
+    get: (k) => new Promise((ok) => { try { chrome.storage.local.get(k, (o) => ok(o?.[k] ?? null)); } catch { ok(null); } }),
+    set: (k, v) => { try { chrome.storage.local.set({ [k]: v }); } catch { /* extension reloaded */ } },
+  };
+  // older versions wrote these into the site's own storage: take them over once, then remove them there
+  for (const k of [ERRKEY, "msc.dock.pos"]) { try { const v = localStorage.getItem(k); if (v != null) { xstore.get(k).then((have) => { if (have == null) xstore.set(k, JSON.parse(v)); }); localStorage.removeItem(k); } } catch { /* blocked */ } }
+  try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k?.startsWith("msc.pos.")) { const v = localStorage.getItem(k); xstore.set(k, JSON.parse(v)); localStorage.removeItem(k); } } } catch { /* blocked */ }
+  let savedErrors = [];
+  xstore.get(ERRKEY).then((old) => { savedErrors = Array.isArray(old) ? old : []; for (const e of savedErrors) LOGS.unshift({ t: new Date(e.t), level: "error", msg: String(e.msg) }); });
   let conOpenState = false;
   // Lines wait here and go to the hub every 3 s (and when the page is hidden), so the full log is on disk to read.
   const SHIP = []; let shipT = null;
@@ -217,7 +226,7 @@
     const e = { t: new Date(), level, msg: String(msg).slice(0, 400) };
     ship({ ...e, msg: String(msg).slice(0, 4000) }, data);
     LOGS.push(e); if (LOGS.length > 600) LOGS.shift();
-    if (level === "error") { try { const old = JSON.parse(localStorage.getItem(ERRKEY) || "[]"); old.push({ t: e.t.toISOString(), msg: e.msg }); localStorage.setItem(ERRKEY, JSON.stringify(old.slice(-200))); } catch { /* storage full or blocked */ } }
+    if (level === "error") { savedErrors.push({ t: e.t.toISOString(), msg: e.msg }); savedErrors = savedErrors.slice(-200); xstore.set(ERRKEY, savedErrors); }
     try { (level === "error" ? console.error : console.log)("[MSClassic]", e.msg); } catch { /* ignore */ }
     paintConsole();
     if (level === "error") openConsole(true);
@@ -1490,12 +1499,12 @@
     // before they are written back, or each check pushed it a little further (it crept to the bottom-right corner)
     const Z = () => Number(getComputedStyle(el).zoom) || 1;
     const clamp = () => { fitInside(el, M); const r = el.getBoundingClientRect(); if (!r.width) return; const x = Math.min(Math.max(M, r.left), Math.max(M, innerWidth - r.width - M)), y = Math.min(Math.max(M, r.top), Math.max(M, innerHeight - r.height - M)); if (Math.abs(x - r.left) > 0.5 || Math.abs(y - r.top) > 0.5) { const z = Z(); el.style.left = x / z + "px"; el.style.top = y / z + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } };
-    try { const p = JSON.parse(localStorage.getItem(K) || "null"); if (p) { const z = Z(); el.style.left = p.x / z + "px"; el.style.top = p.y / z + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } } catch { /* default place */ }
+    xstore.get(K).then((p) => { if (p && !drag) { const z = Z(); el.style.left = p.x / z + "px"; el.style.top = p.y / z + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; clamp(); } });
     handle.style.cursor = "grab"; handle.style.touchAction = "none";
     let drag = null;
     handle.addEventListener("pointerdown", (e) => { if (e.button || e.target.closest("button, select, input, a")) return; const r = el.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top }; try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ } handle.style.cursor = "grabbing"; });
     handle.addEventListener("pointermove", (e) => { if (!drag) return; { const z = Z(); el.style.left = (e.clientX - drag.dx) / z + "px"; el.style.top = (e.clientY - drag.dy) / z + "px"; } el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; clamp(); });
-    handle.addEventListener("pointerup", () => { if (!drag) return; drag = null; handle.style.cursor = "grab"; clamp(); const r = el.getBoundingClientRect(); try { localStorage.setItem(K, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch { /* ignore */ } });
+    handle.addEventListener("pointerup", () => { if (!drag) return; drag = null; handle.style.cursor = "grab"; clamp(); const r = el.getBoundingClientRect(); xstore.set(K, { x: Math.round(r.left), y: Math.round(r.top) }); });
     addEventListener("resize", clamp); visualViewport?.addEventListener("resize", clamp); try { new ResizeObserver(clamp).observe(el); } catch { /* old browser */ }
     requestAnimationFrame(clamp); setInterval(clamp, 2000);   // a safety net: whatever moved it (zoom, a page script, a saved place from a bigger window), it comes back inside
   }
@@ -1532,8 +1541,8 @@
       <button class="chip" id="chip">MSClassic</button>`;
     const box = root.getElementById("box"), bar = root.getElementById("bar"), chip = root.getElementById("chip");
     dock = { root, box, msg: root.getElementById("msg"), prog: root.getElementById("prog"), fill: root.getElementById("fill"), meta: root.getElementById("meta"), pc: root.getElementById("pc"), sp: root.getElementById("sp"), eta: root.getElementById("eta"), acts: root.getElementById("acts"), chip, hidden: false };
-    try { const p = JSON.parse(localStorage.getItem(DOCK_KEY) || "null"); if (p) { box.style.left = p.x + "px"; box.style.top = p.y + "px"; box.style.right = "auto"; box.style.bottom = "auto"; if (p.min) box.classList.add("min"); } } catch { /* default corner */ }
-    const save = () => { const r = box.getBoundingClientRect(); try { localStorage.setItem(DOCK_KEY, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top), min: box.classList.contains("min") })); } catch { /* ignore */ } };
+    xstore.get(DOCK_KEY).then((p) => { if (p) { box.style.left = p.x + "px"; box.style.top = p.y + "px"; box.style.right = "auto"; box.style.bottom = "auto"; if (p.min) box.classList.add("min"); } });
+    const save = () => { const r = box.getBoundingClientRect(); xstore.set(DOCK_KEY, { x: Math.round(r.left), y: Math.round(r.top), min: box.classList.contains("min") }); };
     let drag = null;
     bar.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) return; const r = box.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top }; bar.setPointerCapture(e.pointerId); });
     bar.addEventListener("pointermove", (e) => { if (!drag) return; box.style.left = e.clientX - drag.dx + "px"; box.style.top = e.clientY - drag.dy + "px"; box.style.right = "auto"; box.style.bottom = "auto"; dockClamp(); });
