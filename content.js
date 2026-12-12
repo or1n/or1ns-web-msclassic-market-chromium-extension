@@ -379,6 +379,33 @@
     return rows.length;
   }
 
+  // An item the hub has no cozy.markets id for (its own number, 5,000,000 and up, or a page that answered 404): find it with the
+  // site's own search by its exact name, tell the hub its real id (the hub moves the item there), and return that id; null if the site has no such item.
+  const normName = (t) => String(t || "").toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
+  async function cozyIdFor(hubId) {
+    let it = null;
+    try { it = (await getHub(`/api/items/${hubId}`))?.item; } catch { /* hub off */ }
+    return it?.name ? findByName(it.name, it.site_category, hubId) : null;
+  }
+  // The site's id for an item name (exact match, any category, the given one first); hubId: the hub's item to move to it.
+  async function findByName(name, firstCat, hubId = null) {
+    const want = normName(name), it = { site_category: firstCat };
+    // the search needs a category: the one the hub knows first, then every other one
+    for (const cat of [...new Set([it.site_category, "Equip", "Use", "Etc", "Setup", "Cash"].filter((c) => ["Equip", "Use", "Etc", "Setup", "Cash"].includes(c)))]) {
+      if (await checkpoint()) return null;
+      const q = new URLSearchParams({ cat, q: name, size: "100" });
+      let rows = [];
+      try { rows = (await getJson(`/api/items?${q}`)).rows || []; } catch { continue; }
+      const hit = rows.find((r) => normName(r.name) === want);
+      if (hit) {
+        log("ok", `found "${name}" on ${location.hostname} with its search: id ${hit.id} (hub had ${hubId})`);
+        if (hubId && Number(hit.id) !== Number(hubId)) try { await sendToHub("/api/items/relink", { from: hubId, to: hit.id }); } catch { /* hub off: next scan finds it again */ }
+        return Number(hit.id);
+      }
+    }
+    log("warn", `"${name}"${hubId ? ` (hub ${hubId})` : ""} is not on ${location.hostname}: its search has no item with that exact name`);
+    return null;
+  }
   // The site's own item list (the same data its list page shows): every page of a filter such as cat=Equip&job=Any&sub=Earring.
   // Each row: id, name, lvl (level), fm (usual price), low, median, count (listed), sold, last_at, trend7, sub, job, cat.
   async function listItems(params, onStatus = () => {}) {
@@ -1573,6 +1600,8 @@
         result = { count: rows.length, category: params.cat, crate: params.crate ?? null, captured_at: stamp };
       } else if (job.kind === "items-scan") {
         const ids = (p.ids || []).map(Number).filter(Boolean);
+        // items asked for by name (e.g. a scroll the hub has never seen): the site's search gives their ids
+        for (const nm of (p.names || []).filter(Boolean)) { if (await checkpoint()) break; const id = await findByName(nm.name || nm, nm.cat || "Use"); if (id && !ids.includes(id)) ids.push(id); }
         const windowSec = Number(p.window_seconds) || WINDOW_SECONDS;
         const items = [];
         let n = 0;
@@ -1580,8 +1609,12 @@
         await pool(ids, 1, async (id) => {   // one page at a time: the pace decides the speed
           if (await checkpoint()) return;
           try {
-            const page = await fetchItemPage(id);
-            const rows = await captureListings(id, () => {}, windowSec, Number(p.max_pages) || MAX_PAGES);
+            // the hub's own numbers (5,000,000 and up) are no cozy.markets page: find the real id with the site's search first
+            let cid = id >= 5000000 ? await cozyIdFor(id) : id, page;
+            if (!cid) throw new Error("not on cozy.markets (its search has no item with this name)");
+            try { page = await fetchItemPage(cid); }
+            catch (e) { if (!/HTTP 404/.test(e.message)) throw e; const alt = await cozyIdFor(id); if (!alt || alt === cid) throw e; cid = alt; page = await fetchItemPage(cid); }
+            const rows = await captureListings(cid, () => {}, windowSec, Number(p.max_pages) || MAX_PAGES);
             items.push({ ...page, listings_window: "scan", captured_listings: rows.length, listings: rows });
             progress(`scanned ${++n} of ${ids.length}: ${page.item_name}`);
           } catch (err) { failed.push(id); progress(`skipped item ${id} (${err.message}); ${++n} of ${ids.length}`); }
