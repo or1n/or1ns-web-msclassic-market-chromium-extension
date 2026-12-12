@@ -101,12 +101,18 @@
 
   // item pages go through the same learned pace as the data calls, and a "slow down" (429/503) waits (Retry-After, else longer
   // each time, up to 2 minutes) and tries the same page again: a scan that hit the limit used to skip every item left in a second
+  // A fetch that gives up after 30 s: a request the site never answers must not freeze a scan (pause/resume cannot reach it).
+  function tfetch(url, opts = {}, ms = 30000) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+    if (opts.signal) opts.signal.addEventListener("abort", () => ac.abort(), { once: true });
+    return fetch(url, { ...opts, signal: ac.signal }).catch((e) => { if (e?.name === "AbortError" && !opts.signal?.aborted) { const x = new Error(`no answer in ${ms / 1000} s`); x.name = "TimeoutError"; throw x; } throw e; }).finally(() => clearTimeout(t));
+  }
   async function fetchItemPage(id) {
     let resp, backoff = 5000;
     for (let attempt = 1; attempt <= 8; attempt++) {
       await gate();
-      try { resp = await fetch(`/items/${id}`, { credentials: "same-origin" }); }
-      catch { resp = { status: 429, ok: false, headers: new Headers() }; }   /* blocked (Cloudflare 1015): treat as a slow-down */
+      try { resp = await tfetch(`/items/${id}`, { credentials: "same-origin" }); }
+      catch (e) { if (e?.name === "TimeoutError") { resp = { status: "timeout", ok: false, headers: new Headers() }; log("warn", `item page ${id}: no answer in 30 s, trying again (attempt ${attempt} of 8)`); continue; } resp = { status: 429, ok: false, headers: new Headers() }; }   /* blocked (Cloudflare 1015): treat as a slow-down */
       if (resp.status !== 429 && resp.status !== 503 && resp.status !== 403) { paceEvent(resp.ok ? "ok" : "error", resp.status, `/items/${id}`); break; }
       const ra = Number(resp.headers.get("retry-after")), wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.max(backoff, 300000);
       paceEvent("limit", resp.status, `/items/${id}`, wait); noticeRate(wait, `/items/${id}`);
@@ -268,8 +274,8 @@
   async function siteFetch(url, opts = {}) {
     await gate();
     let r;
-    try { r = await fetch(url, opts); }
-    catch (e) { if (e?.name !== "AbortError") paceEvent("limit", "blocked", String(url), 300000); throw e; }
+    try { r = await tfetch(url, opts); }
+    catch (e) { if (e?.name !== "AbortError" && e?.name !== "TimeoutError") paceEvent("limit", "blocked", String(url), 300000); throw e; }
     const slow = r.status === 429 || r.status === 503 || r.status === 403, ra = Number(r.headers.get("retry-after"));
     paceEvent(slow ? "limit" : r.ok ? "ok" : "error", r.status, String(url), slow && Number.isFinite(ra) && ra > 0 ? ra * 1000 : 0);
     return r;
@@ -289,8 +295,9 @@
       await gate();
       const t0 = performance.now();
       let resp;
-      try { resp = await fetch(url, { credentials: "same-origin" }); }
+      try { resp = await tfetch(url, { credentials: "same-origin" }); }
       catch (e) {
+        if (e?.name === "TimeoutError" && attempt < tries) { log("warn", `GET ${url.split("?")[0]}: no answer in 30 s, asking again (attempt ${attempt} of ${tries})`); continue; }
         // the request never got an answer (site down, blocked, offline, or a challenge page): say so, wait and try again
         log("error", `GET ${url.split("?")[0]} got no answer (${e.message}). Page title: "${document.title}", online: ${navigator.onLine}, attempt ${attempt} of ${tries}`, { name: e?.name, stack: String(e?.stack || "").slice(0, 800) });
         /* "Failed to fetch" on a site that answers pages is Cloudflare's block (error 1015, no CORS headers): a slow-down, and
