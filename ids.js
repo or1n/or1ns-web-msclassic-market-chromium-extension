@@ -3,7 +3,6 @@
 // every site's id. Nothing else is read here.
 (() => {
   const hubPost = async (path, body) => { try { const r = await chrome.runtime.sendMessage({ type: "msc-hub", path, method: "POST", body }); if (r) return r; } catch { /* fall through */ } return { ok: false }; };
-  const HUB = "http://127.0.0.1:8770";
   const host = location.hostname.replace(/^www\./, "");
   const SOURCES = {
     "kerning.gg": { path: "/game/item-index.json", parse: (j) => (Array.isArray(j) ? j : []).map((a) => ({ id: a[0], name: a[1], category: a[2] })) },
