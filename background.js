@@ -3,6 +3,20 @@
 //     the build changes and the extension reloads itself (Chrome does not do this for unpacked extensions).
 //  2. Keeps the build number in storage, so a reload is only triggered by a real change.
 const HUB = "http://127.0.0.1:8770";
+// Every site this worker reads (meowdb's CDN, skill icons) goes at the speed the extension learned for that site (hub /api/pace),
+// one request at a time per site, like the pages' own requests; each answer is reported so the pace keeps learning.
+const PACES = {}, NEXT = {};
+async function siteFetch(url, opts = {}) {
+  const host = new URL(url).hostname;
+  if (!PACES[host]) { try { PACES[host] = (await (await fetch(`${HUB}/api/pace?host=${encodeURIComponent(host)}`, { cache: "no-store" })).json()).pace; } catch { PACES[host] = { delay: 1000 }; } }
+  const now = Date.now(), wait = Math.max(0, (NEXT[host] || 0) - now); NEXT[host] = Math.max(now, NEXT[host] || 0) + (PACES[host].delay || 1000);
+  if (wait) await new Promise((z) => setTimeout(z, wait));
+  const report = async (kind, status, waitMs = 0) => { try { const j = await (await fetch(`${HUB}/api/pace`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host, kind, status, wait_ms: waitMs }) })).json(); if (j?.pace) PACES[host] = j.pace; } catch { /* hub off: keep the last pace */ } };
+  let r; try { r = await fetch(url, opts); } catch (e) { report("limit", "blocked", 300000); throw e; }
+  const slow = r.status === 429 || r.status === 503 || r.status === 403, ra = Number(r.headers.get("retry-after"));
+  report(slow ? "limit" : r.ok || (r.status >= 400 && r.status < 500) ? "ok" : "error", r.status, slow && ra > 0 ? ra * 1000 : 0);
+  return r;
+}
 const CHECK_MINUTES = 1;
 
 async function checkBuild() {
@@ -93,7 +107,7 @@ async function syncMeowdbIcons() {
     await hubLog("info", `icons: ${left.length} still to read (${J.saved ?? "?"} saved, ${J.missing ?? "?"} not on meowdb); this batch ${ids.length}`);
     for (const id of ids) {
       let resp;
-      try { resp = await fetch(`https://cdn.meowdb.com/icons/${id}.png?v=2`, { cache: "no-store" }); } catch (e) { fail++; gap = Math.min(5000, gap * 2); await hubLog("warn", `icons: ${id} no answer (${e.message}), gap ${gap} ms`); await new Promise((z) => setTimeout(z, gap)); continue; }
+      try { resp = await siteFetch(`https://cdn.meowdb.com/icons/${id}.png?v=2`, { cache: "no-store" }); } catch (e) { fail++; gap = Math.min(5000, gap * 2); await hubLog("warn", `icons: ${id} no answer (${e.message}), gap ${gap} ms`); await new Promise((z) => setTimeout(z, gap)); continue; }
       if (resp.status === 429 || resp.status === 403 || resp.status === 503) { fail++; gap = Math.min(10000, gap * 2); await hubLog("warn", `icons: cdn said ${resp.status} at ${id}, gap now ${gap} ms`, { retryAfter: resp.headers.get("retry-after") }); await new Promise((z) => setTimeout(z, gap * 4)); continue; }
       if (!resp.ok) { miss++; missIds.push(id); continue; }
       const b = new Uint8Array(await resp.arrayBuffer());
@@ -102,7 +116,7 @@ async function syncMeowdbIcons() {
       const p = await fetch(`${HUB}/api/icons/meowdb/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data_base64: btoa(s) }) }).catch(() => null);
       if (p?.ok) ok++; else fail++;
       gap = Math.max(80, Math.round(gap * 0.98));
-      await new Promise((z) => setTimeout(z, gap));
+      /* the speed is the learned pace (siteFetch) */
     }
   } catch (e) { await hubLog("error", `icons: stopped (${e.message})`, { stack: String(e.stack || "").slice(0, 800) }); }
   finally { if (missIds.length) await fetch(`${HUB}/api/icons/meowdb-miss`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: missIds }) }).catch(() => {}); iconSyncRunning = false; await hubLog("info", `icons: done in ${Math.round((Date.now() - t0) / 1000)} s: ${ok} kept, ${miss} not on meowdb, ${fail} failed`); }
@@ -116,11 +130,10 @@ async function syncSkillIcons() {
     const list = (await r.json()).items || []; if (!list.length) return;
     await hubLog("info", `skill icons: ${list.length} to read from meowdb.com`);
     for (const { id, url } of list) {
-      try { const resp = await fetch(url, { cache: "no-store" }); if (!resp.ok) { fail++; continue; } const b = new Uint8Array(await resp.arrayBuffer()); if (!(b[0] === 0x89 && b[1] === 0x50)) { fail++; continue; }
+      try { const resp = await siteFetch(url, { cache: "no-store" }); if (!resp.ok) { fail++; continue; } const b = new Uint8Array(await resp.arrayBuffer()); if (!(b[0] === 0x89 && b[1] === 0x50)) { fail++; continue; }
         let s = ""; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
         const p = await fetch(`${HUB}/api/icons/skill/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data_base64: btoa(s) }) }); if (p.ok) ok++; else fail++;
       } catch { fail++; }
-      await new Promise((z) => setTimeout(z, 150));
     }
   } catch (e) { await hubLog("error", `skill icons: stopped (${e.message})`); }
   finally { skillSyncRunning = false; if (ok || fail) await hubLog("info", `skill icons: ${ok} kept, ${fail} failed`); }
