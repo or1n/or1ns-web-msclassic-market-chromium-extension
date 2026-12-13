@@ -2,7 +2,8 @@
 //  1. Auto reload: every minute, ask the hub for this extension's build number. When the files on disk change,
 //     the build changes and the extension reloads itself (Chrome does not do this for unpacked extensions).
 //  2. Keeps the build number in storage, so a reload is only triggered by a real change.
-const HUB = "http://127.0.0.1:8770";
+// the hub's address lives in one place: manifest.json host_permissions (the MSClassic suite, port 8770)
+const HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/[^/]+:8770\/\*$/.test(h)).slice(0, -2);
 // Every site this worker reads (meowdb's CDN, skill icons) goes at the speed the extension learned for that site (hub /api/pace),
 // one request at a time per site, like the pages' own requests; each answer is reported so the pace keeps learning.
 const PACES = {}, NEXT = {};
@@ -56,7 +57,7 @@ function schedule() {
 }
 
 // After a reload the old page scripts in open tabs are cut off: reload those tabs so they run the new code at once.
-const SITES = ["https://cozy.markets/*", "https://meowdb.com/*", "https://meso.watch/*", "http://127.0.0.1:8770/*"];
+const SITES = ["https://cozy.markets/*", "https://meowdb.com/*", "https://meso.watch/*", `${HUB}/*`];
 async function refreshTabs() {
   try { for (const t of await chrome.tabs.query({ url: SITES })) if (t.id != null && !t.discarded) chrome.tabs.reload(t.id).catch(() => {}); } catch { /* no tabs */ }
 }

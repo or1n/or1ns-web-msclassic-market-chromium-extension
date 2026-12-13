@@ -17,7 +17,7 @@
     });
     return;
   }
-  const HUB = "http://127.0.0.1:8770";
+  const HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/[^/]+:8770\/\*$/.test(h)).slice(0, -2);   // one place: manifest.json
   const MAX_PAGES = 200;
   const DELAY_MS = 200;   // cozy.markets answered 429 at 100 ms with 4 parallel; 200 ms with 2 parallel and back-off on 429
   const WINDOW_SECONDS = 86400;
