@@ -89,7 +89,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   chrome.tabs.update(sender.tab.id, { pinned: !!msg.on, autoDiscardable: !msg.on }).catch(() => {});
 });
 
-// The hub relay forwards only what content.js really sends: these paths and methods, from this extension, with a size cap.
+// The hub relay forwards only what the content scripts really send: these paths and methods, from this extension, with a size cap.
 const RELAY = {
   GET: /^\/api\/(alerts|data-gaps|extension\/build|icons\/missing|items|items\/\d+|prefs|jobs\/[\w-]+|crate-queue|pace)(\?[^#]*)?$/,
   POST: /^\/api\/(catalog|ingest|item-detail|item-places|items\/relink|market-snapshot|meowdb\/api-capture|meowdb\/card|mesowatch\/item|price-points|rate-limits|research\/capture|sales|icons\/\d+|jobs\/[\w-]+|crate-queue|ext-log|pace)$/,

@@ -1,0 +1,77 @@
+// MSClassic extension, meso.watch: the table you have open and the data the page loaded, saved to the hub (nothing is requested).
+(() => {
+  const MSC = globalThis.MSC;
+  if (!MSC) return;   // core.js stopped early (a local app page): nothing to do here
+  const {
+    PREFS_KEY, banner, clean, getKey, hideBanner, log, parseCount, parseMesos,
+    parsePct, sendToHub,
+  } = MSC;
+  // meso.watch: only the table you have open is read (its robots.txt forbids crawling, so nothing is requested).
+  // It has no item ids; the hub matches by name, so the same item gets prices from both sites.
+  function readMesoRows() {
+    const tbl = document.querySelector("table");
+    if (!tbl) return [];
+    const heads = [...tbl.querySelectorAll("thead th")].map((th) => th.textContent.replace(/[◆▲▼]/g, "").trim().toLowerCase());
+    const col = (name) => heads.findIndex((h) => h.startsWith(name));
+    const iT = col("typical"), iS = col("sales"), iTr = col("trend");
+    if (iT < 0) return [];
+    const out = [];
+    for (const tr of tbl.querySelectorAll("tbody tr")) {
+      const c = [...tr.children];
+      const cell = c[0];
+      if (!cell) continue;
+      const nameEl = cell.querySelector("a, b, strong, [class*=name]");
+      const name = clean(nameEl ? nameEl.textContent : cell.textContent).replace(/(Cash Shop|Scam watch|⚠).*$/i, "").trim();
+      const usual = parseMesos(c[iT] && c[iT].textContent);
+      if (!name || usual == null) continue;
+      out.push({ name, usual, sold: iS >= 0 ? parseCount(c[iS] && c[iS].textContent) : null, trend: iTr >= 0 ? parsePct(c[iTr] && c[iTr].textContent) : null, last_seen: null });
+    }
+    return out;
+  }
+  // meso.watch data the page loaded for you (whole list at once, no scrolling needed). Found by shape, not by a fixed address.
+  const pick = (o, keys) => { for (const k of keys) if (o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" ? parseMesos(v) : null);
+  function biggestRows(j, depth = 0) {
+    let best = [];
+    if (Array.isArray(j)) { if (j.length > best.length && j.some((x) => x && typeof x === "object" && !Array.isArray(x))) best = j; for (const x of j.slice(0, 3)) { const s = depth < 3 ? biggestRows(x, depth + 1) : []; if (s.length > best.length) best = s; } }
+    else if (j && typeof j === "object" && depth < 4) for (const v of Object.values(j)) { const s = biggestRows(v, depth + 1); if (s.length > best.length) best = s; }
+    return best;
+  }
+  const mesoSeen = new Set();
+  window.addEventListener("message", async (e) => {
+    if (e.source !== window || !e.data || !e.data.__mscdata || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
+    if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
+    const readRow = (r) => {
+      if (!r || typeof r !== "object") return null;
+      const name = pick(r, ["name", "item", "item_name", "itemName", "title"]);
+      const usual = num(pick(r, ["price", "typical", "typical_price", "typicalPrice", "usual", "median", "med", "fm"]));
+      if (typeof name !== "string" || usual == null) return null;
+      const h = Array.isArray(r.history) ? r.history.filter((p) => p && Number.isFinite(p.median)) : [];
+      const trend = h.length >= 2 && h[0].median > 0 ? Math.round(((h[h.length - 1].median - h[0].median) / h[0].median) * 100) : num(pick(r, ["trend7", "trend_7d", "trend", "week"]));
+      return { name: clean(name), usual, sold: num(pick(r, ["sold", "sales", "count", "n"])), trend, last_seen: typeof r.lastSold === "string" ? r.lastSold : null };
+    };
+    // every list in the file; the one whose rows read best is the item table (a file can also hold a longer list of sales)
+    let arr = [], pts = [];
+    const scan = (j, d = 0) => {
+      if (Array.isArray(j)) { if (j.length >= 5) { const p = j.map(readRow).filter(Boolean); if (p.length > pts.length) { arr = j; pts = p; } } if (d < 3) for (const x of j.slice(0, 2)) scan(x, d + 1); }
+      else if (j && typeof j === "object" && d < 4) for (const v of Object.values(j)) scan(v, d + 1);
+    };
+    scan(e.data.json);
+    if (!arr.length) arr = biggestRows(e.data.json);
+    if (arr.length < 5) return;
+    const path = (() => { try { return new URL(e.data.url).pathname; } catch { return String(e.data.url); } })();
+    log("info", `meso.watch data ${path}: ${arr.length} rows, ${pts.length} readable (fields: ${Object.keys(arr[0] || {}).join(", ").slice(0, 160)})`);
+    if (!mesoSeen.has(path)) { mesoSeen.add(path); try { await sendToHub("/api/research/capture", { site: "meso.watch", url: e.data.url, title: "data sample", reason: "meso-data", html: JSON.stringify(arr.slice(0, 40), null, 1), net: [], resources: [] }); } catch { /* hub off */ } }
+    if (!pts.length) return;
+    try {
+      const res = await sendToHub("/api/price-points", { source: "meso.watch", captured_at: new Date().toISOString(), context: { url: location.href, complete: pts.length >= 200 }, points: pts });
+      document.dispatchEvent(new CustomEvent("msc-meso-saved", { detail: { names: pts.map((x) => x.name) } }));
+      banner(`MSClassic: ${res.saved} meso.watch prices saved from what the page loaded${res.unmatched ? ` (${res.unmatched} not matched to a known item)` : ""}.`, { kind: "ok" }); setTimeout(hideBanner, 3000);
+    } catch { /* hub off */ }
+  });
+
+  // what the other parts use
+  Object.defineProperties(MSC, {
+    readMesoRows: { get: () => readMesoRows, enumerable: true },
+  });
+})();

@@ -1,0 +1,187 @@
+// MSClassic extension core: the shared helpers (h`` DOM builder, storage, names) and the namespace MSC every other part adds to.
+// Load order (manifest.json): core, relay, console, fetch, passive, panel, jobs, banner, then the site file (cozy, meowdb or mesowatch).
+// MSClassic Market Export (cozy.markets and meso.watch). Runs in the page; it reads only what you open.
+//  - Panel in a Shadow DOM (its CSS cannot clash with the site): dark / light / match browser, text size.
+//  - Catalogue of item IDs with categories, favourites, last-scan time and last lowest price. Sort and filter.
+//  - "Add items on this page" reads every item link on the list page you are viewing.
+//  - Scan (24 h only) reads the listings API and each item page, one request at a time, 100 ms apart.
+//    Results go to the local hub; if the hub is off, a file is downloaded instead.
+//  - Learning: records which network calls the page makes and which clicks you make (no bodies, no cookies),
+//    and "Capture page" saves the page HTML, scripts, styles and that log to the hub for later reading.
+// Shop names and usernames are NOT exported.
+(() => {
+  // On the local apps (127.0.0.1 / localhost) the extension only marks the page, so an app can tell it is installed.
+  if (location.hostname === "127.0.0.1" || location.hostname === "localhost") {
+    const version = chrome.runtime.getManifest().version;
+    document.documentElement.dataset.mscExtension = version;
+    window.addEventListener("message", (e) => {
+      if (e.source === window && e.data && e.data.type === "msc:ping") window.postMessage({ type: "msc:pong", version }, "*");
+    });
+    return;
+  }
+  // the one namespace every part of the extension adds to (all parts run in this extension's own isolated world, in manifest order)
+  const MSC = (globalThis.MSC = {});
+  const HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/[^/]+:8770\/\*$/.test(h)).slice(0, -2);   // one place: manifest.json
+  const MAX_PAGES = 200;
+  const DELAY_MS = 200;   // cozy.markets answered 429 at 100 ms with 4 parallel; 200 ms with 2 parallel and back-off on 429
+  const WINDOW_SECONDS = 86400;
+  const CATALOG_KEY = "msc.catalog.v2";
+  const PREFS_KEY = "msc.prefs.v1";
+  const NET_KEY = "msc.net.v1";
+  const NET_MAX = 800;
+  const CATEGORIES = ["Claw", "Gloves", "Cape", "Earring", "Hat", "Overall", "Top", "Bottom", "Shoes", "Stars", "Scrolls", "Pet", "Cash", "Other"];
+  const SEED = [
+    { id: 85, name: "Earring LUK Scroll: Chaos", category: "Scrolls", favorite: false },
+    { id: 91, name: "Earring LUK Scroll: Greater", category: "Scrolls", favorite: false },
+    { id: 97, name: "Earring LUK Scroll: Intermediate", category: "Scrolls", favorite: false },
+    { id: 699, name: "Steel Slain", category: "Claw", favorite: true },
+    { id: 1296, name: "Brown China Pants", category: "Bottom", favorite: false },
+  ];
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  // ---- h`…`: builds DOM from a template written in this file, with createElement / textContent only ----
+  // Values are never parsed as markup: in text they become text nodes (or the nodes / arrays of nodes they are), in an
+  // attribute they become its text. ?name=${bool} sets or leaves out an attribute; name=${null | false} leaves it out.
+  // put(el, h`…`) replaces what el holds. The static parts are parsed once per template and kept.
+  const H_VOID = new Set(["area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+  const H_RAW = new Set(["style", "script", "textarea", "title"]);
+  const H_ENT = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " ", middot: "·", times: "×", hellip: "…", mdash: "—", ndash: "–", rarr: "→", larr: "←" };
+  const hDecode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e) => (e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : H_ENT[e] ?? m));
+  const H_MARK = "\u0001";
+  const hCache = new WeakMap();
+  // parse: a tree of { t: tag, a: [[name, parts]], c: [...] } | { x: parts } (text) where parts mix strings and value indexes
+  function hParse(strings) {
+    let src = strings[0];
+    for (let i = 1; i < strings.length; i++) src += H_MARK + (i - 1) + H_MARK + strings[i];
+    const parts = (s) => { const out = []; const re = /\u0001(\d+)\u0001/g; let last = 0, m; while ((m = re.exec(s))) { if (m.index > last) out.push(hDecode(s.slice(last, m.index))); out.push(Number(m[1])); last = re.lastIndex; } if (last < s.length) out.push(hDecode(s.slice(last))); return out; };
+    const root = { c: [] }, stack = [root]; let i = 0;
+    const text = (s) => { if (s) stack[stack.length - 1].c.push({ x: parts(s) }); };
+    while (i < src.length) {
+      const lt = src.indexOf("<", i);
+      if (lt < 0) { text(src.slice(i)); break; }
+      text(src.slice(i, lt));
+      if (src.startsWith("<!--", lt)) { i = src.indexOf("-->", lt) + 3; continue; }
+      if (src.startsWith("<!", lt)) { i = src.indexOf(">", lt) + 1; continue; }
+      if (src[lt + 1] === "/") { const gt = src.indexOf(">", lt); const tag = src.slice(lt + 2, gt).trim().toLowerCase(); for (let k = stack.length - 1; k > 0; k--) if (stack[k].t === tag) { stack.length = k; break; } i = gt + 1; continue; }
+      const m = /^<([a-zA-Z][\w:-]*)/.exec(src.slice(lt));
+      if (!m) { text("<"); i = lt + 1; continue; }
+      const node = { t: m[1].toLowerCase(), raw: m[1], a: [], c: [] }; let j = lt + m[0].length;
+      for (;;) {
+        while (/\s/.test(src[j])) j++;
+        if (src[j] === ">" || src[j] === "/" && src[j + 1] === ">" || j >= src.length) break;
+        const an = /^[^\s=>\/]+/.exec(src.slice(j))[0]; j += an.length;
+        while (/\s/.test(src[j])) j++;
+        let val = null;
+        if (src[j] === "=") { j++; while (/\s/.test(src[j])) j++; const q = src[j]; if (q === '"' || q === "'") { const e = src.indexOf(q, j + 1); val = src.slice(j + 1, e); j = e + 1; } else { const v = /^[^\s>]+/.exec(src.slice(j))[0]; val = v; j += v.length; } }
+        node.a.push([an, val == null ? null : parts(val)]);
+      }
+      const selfClose = src[j] === "/"; i = src.indexOf(">", j) + 1;
+      stack[stack.length - 1].c.push(node);
+      if (H_RAW.has(node.t)) { const end = src.toLowerCase().indexOf(`</${node.t}`, i); node.c.push({ x: parts(src.slice(i, end)), rawText: true }); i = src.indexOf(">", end) + 1; continue; }
+      if (!selfClose && !H_VOID.has(node.t)) stack.push(node);
+    }
+    return root.c;
+  }
+  const hText = (v) => (v == null || v === false ? "" : Array.isArray(v) ? v.map(hText).join("") : v instanceof Node ? v.textContent : String(v));
+  function hAdd(parent, v) {
+    if (v == null || v === false || v === true) return;
+    if (Array.isArray(v)) { for (const x of v) hAdd(parent, x); return; }
+    if (v instanceof Node) { parent.appendChild(v); return; }
+    parent.appendChild(document.createTextNode(String(v)));
+  }
+  function hBuild(nodes, values, parent, ns) {
+    for (const n of nodes) {
+      if (n.x) { for (const p of n.x) hAdd(parent, typeof p === "number" ? values[p] : p); continue; }
+      const myNs = n.t === "svg" ? "http://www.w3.org/2000/svg" : ns;
+      const el = myNs ? document.createElementNS(myNs, n.raw) : document.createElement(n.t);
+      for (const [name, val] of n.a) {
+        if (name[0] === "?") { const v = val && val.length === 1 && typeof val[0] === "number" ? values[val[0]] : true; if (v) el.setAttribute(name.slice(1), ""); continue; }
+        if (val == null) { el.setAttribute(name, ""); continue; }
+        if (val.length === 1 && typeof val[0] === "number" && (values[val[0]] == null || values[val[0]] === false)) continue;
+        el.setAttribute(name, val.map((p) => (typeof p === "number" ? hText(values[p]) : p)).join(""));
+      }
+      if (n.t === "textarea") el.value = n.c.map((c) => c.x.map((p) => (typeof p === "number" ? hText(values[p]) : p)).join("")).join("");
+      else if (n.c.length && n.c[0].rawText) el.textContent = n.c[0].x.map((p) => (typeof p === "number" ? hText(values[p]) : p)).join("");
+      else hBuild(n.c, values, el, n.t === "foreignobject" ? null : myNs);
+      parent.appendChild(el);
+    }
+  }
+  const h = (strings, ...values) => {
+    let tree = hCache.get(strings); if (!tree) { tree = hParse(strings); hCache.set(strings, tree); }
+    const f = document.createDocumentFragment(); hBuild(tree, values, f, null); return f;
+  };
+  const put = (el, content) => { if (!el) return; el.replaceChildren(); hAdd(el, content); };
+  const slug = (s) => clean(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "item";
+  const itemIdOf = (text) => {
+    const m = /\/items\/(\d+)/.exec(text) || /^\s*(\d+)\s*$/.exec(text);
+    return m ? Number(m[1]) : null;
+  };
+  const ago = (iso) => {
+    if (!iso) return "never";
+    const m = Math.floor((Date.now() - Date.parse(iso)) / 60000);
+    if (m < 1) return "just now";
+    if (m < 60) return `${m} min ago`;
+    if (m < 1440) return `${Math.floor(m / 60)} h ago`;
+    return `${Math.floor(m / 1440)} d ago`;
+  };
+
+  // Category guess from the name. You can always change it in the list.
+  function guessCategory(name) {
+    const n = name.toLowerCase();
+    if (/\b(wolbi|icicle|kumbi|mokbi|tobi|steely|star)\b/.test(n)) return "Stars";
+    if (/scroll/.test(n)) return "Scrolls";
+    if (/claw|slain|cleave/.test(n)) return "Claw";
+    if (/glove/.test(n)) return "Gloves";
+    if (/cape|napoleon/.test(n)) return "Cape";
+    if (/earring|pansy|emerald|maple leaf|skull|red-hearted/.test(n)) return "Earring";
+    if (/hat|sonata/.test(n)) return "Hat";
+    if (/overall/.test(n)) return "Overall";
+    if (/pants|bottom/.test(n)) return "Bottom";
+    if (/\btop\b|china top/.test(n)) return "Top";
+    if (/shoe|goni/.test(n)) return "Shoes";
+    if (/pet/.test(n)) return "Pet";
+    if (/crate|cash|nx\b/.test(n)) return "Cash";
+    return "Other";
+  }
+  // ---- storage (per browser) ----
+  async function getKey(key, fallback) {
+    try { const got = await chrome.storage.local.get(key); if (got[key] !== undefined) return got[key]; } catch { /* blocked */ }
+    return fallback;
+  }
+  async function setKey(key, value) {
+    try { await chrome.storage.local.set({ [key]: value }); } catch { /* not saved */ }
+  }
+  const newItem = (x) => ({ id: x.id, name: x.name || `Item ${x.id}`, category: x.category || guessCategory(x.name || ""), favorite: !!x.favorite, last_scanned: x.last_scanned || null, lowest: x.lowest ?? null, listings: x.listings ?? null, game_id: x.game_id ?? null });
+  // Equipment can be gender-locked: tops 1040 / 1041, overalls 1050 / 1051, bottoms 1060 / 1061 are male / female (same rule as the web apps).
+  const genderOfId = (gid) => { const p = Math.floor(Number(gid) / 1000); return [1040, 1050, 1060].includes(p) ? "male" : [1041, 1051, 1061].includes(p) ? "female" : null; };
+  // Pause / resume / stop for a running job: what was read so far is always kept and saved.
+  const ctl = { paused: false, stopped: false };
+
+  // what the other parts use
+  Object.defineProperties(MSC, {
+    HUB: { get: () => HUB, enumerable: true },
+    MAX_PAGES: { get: () => MAX_PAGES, enumerable: true },
+    DELAY_MS: { get: () => DELAY_MS, enumerable: true },
+    WINDOW_SECONDS: { get: () => WINDOW_SECONDS, enumerable: true },
+    CATALOG_KEY: { get: () => CATALOG_KEY, enumerable: true },
+    PREFS_KEY: { get: () => PREFS_KEY, enumerable: true },
+    NET_KEY: { get: () => NET_KEY, enumerable: true },
+    NET_MAX: { get: () => NET_MAX, enumerable: true },
+    CATEGORIES: { get: () => CATEGORIES, enumerable: true },
+    SEED: { get: () => SEED, enumerable: true },
+    sleep: { get: () => sleep, enumerable: true },
+    clean: { get: () => clean, enumerable: true },
+    h: { get: () => h, enumerable: true },
+    put: { get: () => put, enumerable: true },
+    slug: { get: () => slug, enumerable: true },
+    itemIdOf: { get: () => itemIdOf, enumerable: true },
+    ago: { get: () => ago, enumerable: true },
+    guessCategory: { get: () => guessCategory, enumerable: true },
+    getKey: { get: () => getKey, enumerable: true },
+    setKey: { get: () => setKey, enumerable: true },
+    newItem: { get: () => newItem, enumerable: true },
+    genderOfId: { get: () => genderOfId, enumerable: true },
+    ctl: { get: () => ctl, enumerable: true },
+  });
+})();
