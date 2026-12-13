@@ -27,7 +27,10 @@ function takeSlot(host, delay) {
   NEXT[host] = from + delay;
   return from - now;
 }
+// Only this extension's own pages and content scripts may message the worker.
+const fromSelf = (sender) => sender?.id === chrome.runtime.id;
 chrome.runtime.onMessage.addListener((msg, sender, send) => {
+  if (!fromSelf(sender)) return;
   if (msg?.type === "msc-slot" && msg.host) { send({ wait: takeSlot(msg.host, Math.max(50, Number(msg.delay) || 1000)) }); return; }
   if (msg?.type === "msc-ban" && msg.host) { BAN[msg.host] = Math.max(BAN[msg.host] || 0, Number(msg.until) || 0); send({ ok: true }); }
 });
@@ -69,7 +72,7 @@ chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === "build-check")
 // calling 127.0.0.1 directly (local network access), but the extension itself is allowed.
 // A finished job closes the tab it was opened in, so you land back on the page that asked for it.
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (!(msg && msg.type === "msc-close-tab" && sender.tab && sender.tab.id != null)) return;
+  if (!(fromSelf(sender) && msg && msg.type === "msc-close-tab" && sender.tab && sender.tab.id != null)) return;
   // Close the job tab only when the page that asked is still open in ANOTHER tab (focus that one); otherwise this tab
   // was the asking page itself (it navigated here), so take it back to that page instead of closing it.
   const id = sender.tab.id, back = msg.back || "";
@@ -85,7 +88,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 // While a job runs its tab is pinned and kept from being discarded: tab suspenders and Chrome's memory saver leave pinned tabs alone,
 // so a long job keeps going in the background. Unpinned again when the job ends.
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg?.type !== "msc-keep-awake" || sender.tab?.id == null) return;
+  if (!fromSelf(sender) || msg?.type !== "msc-keep-awake" || sender.tab?.id == null) return;
   chrome.tabs.update(sender.tab.id, { pinned: !!msg.on, autoDiscardable: !msg.on }).catch(() => {});
 });
 
@@ -170,7 +173,7 @@ async function syncSkillIcons() {
 setTimeout(syncSkillIcons, 8000);
 chrome.alarms.create("icon-sync", { periodInMinutes: 360 });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === "icon-sync" || a.name === "icon-batch") syncMeowdbIcons(); if (a.name === "icon-sync") syncSkillIcons(); });
-chrome.runtime.onMessage.addListener((msg) => { if (msg?.type === "msc-sync-icons") { syncSkillIcons(); syncMeowdbIcons(); } });
+chrome.runtime.onMessage.addListener((msg, sender) => { if (fromSelf(sender) && msg?.type === "msc-sync-icons") { syncSkillIcons(); syncMeowdbIcons(); } });
 // One click on the extension's toolbar button fetches every missing picture now (skills first, then items); the badge counts down what is left.
 async function iconsLeft() { try { const [a, b] = await Promise.all([fetch(`${HUB}/api/icons/skills-needed`, { cache: "no-store" }).then((r) => r.json()), fetch(`${HUB}/api/icons/meowdb-needed`, { cache: "no-store" }).then((r) => r.json())]); return (a.items || []).length + (b.ids || []).length; } catch { return null; } }
 async function badge() { const n = await iconsLeft(); chrome.action.setBadgeBackgroundColor({ color: n ? "#2e5fa8" : "#2a8a3a" }); chrome.action.setBadgeText({ text: n == null ? "hub?" : n ? (n > 999 ? Math.round(n / 1000) + "k" : String(n)) : "ok" }); chrome.action.setTitle({ title: n == null ? "MSClassic: the hub is not running" : n ? `MSClassic: click to fetch ${n} missing icons` : "MSClassic: all icons saved" }); return n; }
@@ -181,7 +184,8 @@ async function getAllIcons() {
 }
 chrome.action.onClicked.addListener(getAllIcons);
 // the panel's "Get icons" button: start it, or ask how many are left
-chrome.runtime.onMessage.addListener((msg, _s, send) => {
+chrome.runtime.onMessage.addListener((msg, sender, send) => {
+  if (!fromSelf(sender)) return;
   if (msg?.type === "msc-get-icons") { getAllIcons(); send({ ok: true }); return; }
   if (msg?.type === "msc-icons-left") { iconsLeft().then((n) => send({ n, running: gettingAll })); return true; }
 });
