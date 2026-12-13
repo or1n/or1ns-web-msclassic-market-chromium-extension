@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.39.17",
+  "version": "0.39.18",
   "description": "Scan cozy.markets items (24 h), keep categories and scan times, read meowdb item cards you open, and send everything to the local MSClassic hub. Reloads itself when its files change, and reads ClassicRank's fashion page (how many wear each Cash Shop item).",
   "permissions": [
     "storage",
@@ -24,19 +24,82 @@
   "content_scripts": [
     {
       "matches": [
-        "https://cozy.markets/*",
-        "https://meso.watch/*",
-        "https://meowdb.com/*",
-        "https://cdn.meowdb.com/*",
-        "https://kerning.gg/*",
-        "https://msclassicfashion.com/*",
-        "https://www.g2g.com/*",
-        "https://www.nexon.com/maplestory/*",
         "http://127.0.0.1/*",
         "http://localhost/*"
       ],
       "js": [
-        "content.js"
+        "core.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://cozy.markets/*"
+      ],
+      "js": [
+        "core.js",
+        "relay.js",
+        "console.js",
+        "fetch.js",
+        "passive.js",
+        "panel.js",
+        "jobs.js",
+        "banner.js",
+        "cozy.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://meowdb.com/*"
+      ],
+      "js": [
+        "core.js",
+        "relay.js",
+        "console.js",
+        "fetch.js",
+        "passive.js",
+        "panel.js",
+        "jobs.js",
+        "banner.js",
+        "meowdb.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://meso.watch/*"
+      ],
+      "js": [
+        "core.js",
+        "relay.js",
+        "console.js",
+        "fetch.js",
+        "passive.js",
+        "panel.js",
+        "jobs.js",
+        "banner.js",
+        "mesowatch.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://cdn.meowdb.com/*",
+        "https://kerning.gg/*",
+        "https://msclassicfashion.com/*",
+        "https://www.g2g.com/*",
+        "https://www.nexon.com/maplestory/*"
+      ],
+      "js": [
+        "core.js",
+        "relay.js",
+        "console.js",
+        "fetch.js",
+        "passive.js",
+        "panel.js",
+        "jobs.js",
+        "banner.js"
       ],
       "run_at": "document_start"
     },
