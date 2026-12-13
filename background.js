@@ -89,11 +89,26 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   chrome.tabs.update(sender.tab.id, { pinned: !!msg.on, autoDiscardable: !msg.on }).catch(() => {});
 });
 
+// The hub relay forwards only what content.js really sends: these paths and methods, from this extension, with a size cap.
+const RELAY = {
+  GET: /^\/api\/(alerts|data-gaps|extension\/build|icons\/missing|items|items\/\d+|prefs|jobs\/[\w-]+|crate-queue|pace)(\?[^#]*)?$/,
+  POST: /^\/api\/(catalog|ingest|item-detail|item-places|items\/relink|market-snapshot|meowdb\/api-capture|meowdb\/card|mesowatch\/item|price-points|rate-limits|research\/capture|sales|icons\/\d+|jobs\/[\w-]+|crate-queue|ext-log|pace)$/,
+  POST_OTHER: /^\/api\/(classicrank\/page|external-ids|meso-prices|megaphone)$/,   // classicrank.js, ids.js, g2g.js, kerning.js
+};
+RELAY.POST = new RegExp(RELAY.POST.source.slice(0, -1) + "|" + RELAY.POST_OTHER.source.slice(1));
+delete RELAY.POST_OTHER;
+const RELAY_MAX_BYTES = 8 * 1024 * 1024;
+const relayAllowed = (msg, sender) => sender.id === chrome.runtime.id && typeof msg.path === "string" && msg.path.length <= 2048
+  && RELAY[msg.method || "GET"]?.test(msg.path) === true && !((msg.method || "GET") === "GET" && msg.body !== undefined);
+
 chrome.runtime.onMessage.addListener((msg, sender, send) => {
-  if (!msg || msg.type !== "msc-hub" || typeof msg.path !== "string" || !msg.path.startsWith("/api/")) return;
+  if (!msg || msg.type !== "msc-hub") return;
+  if (!relayAllowed(msg, sender)) { send({ ok: false, status: 403, error: "not an allowed hub call" }); return; }
+  const body = msg.body !== undefined ? JSON.stringify(msg.body) : undefined;
+  if (body && body.length > RELAY_MAX_BYTES) { send({ ok: false, status: 413, error: "body too large" }); return; }
   (async () => {
     try {
-      const r = await fetch(HUB + msg.path, { method: msg.method || "GET", headers: { "Content-Type": "application/json" }, body: msg.body !== undefined ? JSON.stringify(msg.body) : undefined, cache: "no-store" });
+      const r = await fetch(HUB + msg.path, { method: msg.method || "GET", headers: { "Content-Type": "application/json" }, body, cache: "no-store" });
       let json = null; try { json = await r.json(); } catch { /* no body */ }
       send({ ok: r.ok, status: r.status, json });
     } catch (e) { send({ ok: false, status: 0, error: String(e) }); }
