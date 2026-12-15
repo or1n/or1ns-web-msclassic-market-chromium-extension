@@ -189,7 +189,7 @@
         }
         result = { count: filed, asked: mids.length, failed: failed.slice(0, 30), retried };
       } else {
-        throw new Error(`this extension does not know the job "${job.kind}"`);
+        throw Object.assign(new Error(`this extension is older than the hub and does not know the job "${job.kind}": reload the extension (one click) and try again in a minute`), { needsReload: true });
       }
       if (ctl.stopped) result = { ...result, stopped: true };
       MSC.jobBanner = false; awake(false);
@@ -205,6 +205,8 @@
       log("error", `job ${job.id} failed: ${err.message}`);
       await postJob(job.id, { status: "failed", progress: "failed", result: { error: err.message } });
       banner(`MSClassic: the job stopped (${err.message})`, { kind: "bad" });
+      // D1: an extension older than the hub offers to reload itself (the worker does it; the page then needs a refresh)
+      if (err.needsReload && confirm("MSClassic: this extension is older than the hub and does not know this job.\n\nReload the extension now? Then wait a minute and start the job again.")) { try { chrome.runtime.sendMessage({ type: "msc-reload" }); } catch { /* the worker is gone: reload it at chrome://extensions */ } }
     }
   }
 

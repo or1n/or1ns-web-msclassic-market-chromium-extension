@@ -256,7 +256,7 @@
               <div class="card">
                 <h2>meso.watch prices</h2>
                 <p class="meta">Nothing to click: the table data this page loads is read and saved to the hub, no scrolling needed.</p>
-                <label class="meta"><input type="checkbox" id="autoSave"> Save prices automatically</label>
+                <label class="meta"><input type="checkbox" id="autoSave"> Save what I browse (prices on list pages)</label>
                 <div class="big" id="mesoBox">Waiting for the page's data…</div>
               </div>
             </section>
