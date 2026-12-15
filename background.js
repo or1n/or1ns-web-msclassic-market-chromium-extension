@@ -31,6 +31,7 @@ function takeSlot(host, delay) {
 const fromSelf = (sender) => sender?.id === chrome.runtime.id;
 chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (!fromSelf(sender)) return;
+  if (msg?.type === "msc-reload") { send({ ok: true }); setTimeout(() => chrome.runtime.reload(), 200); return; }   // D1: an old extension reloads itself on one click
   if (msg?.type === "msc-slot" && msg.host) { send({ wait: takeSlot(msg.host, Math.max(50, Number(msg.delay) || 1000)) }); return; }
   if (msg?.type === "msc-ban" && msg.host) { BAN[msg.host] = Math.max(BAN[msg.host] || 0, Number(msg.until) || 0); send({ ok: true }); }
 });
