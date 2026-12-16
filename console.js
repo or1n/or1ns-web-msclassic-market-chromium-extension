@@ -49,7 +49,7 @@
     const prev = CUR_STEP; CUR_STEP = name; const t0 = performance.now();
     log("debug", `▶ ${name}${info ? " " + JSON.stringify(info).slice(0, 300) : ""}`);
     try { const r = await fn(); log("debug", `✔ ${name} (${Math.round(performance.now() - t0)} ms)`); return r; }
-    catch (e) { log("error", `✖ ${name} failed after ${Math.round(performance.now() - t0)} ms: ${e?.message || e}`, { stack: String(e?.stack || "").slice(0, 1500) }); throw e; }
+    catch (e) { log(/HTTP 404\b/.test(String(e?.message)) ? "warn" : "error", `✖ ${name} failed after ${Math.round(performance.now() - t0)} ms: ${e?.message || e}`, { stack: String(e?.stack || "").slice(0, 1500) }); throw e; }
     finally { CUR_STEP = prev; }
   }
   function log(level, msg, data) {
@@ -65,10 +65,10 @@
   // The console is part of the dock now: its log opens inside the same card (one place for everything the extension says).
   function ensureConsole() { if (!bannerHost && document.documentElement) dockBuild(); }
   const fmtLine = (e) => `${e.t.toLocaleTimeString("en-GB")} ${e.level.toUpperCase().padEnd(5)} ${e.msg}`;
-  function openConsole(on) { ensureConsole(); if (!dock) return; conOpenState = !!on; dock.lgBox.hidden = !on; paintConsole(); }
+  function openConsole(on) { ensureConsole(); if (!dock) return; conOpenState = !!on; if (att) { att.open = !!on; dock.lgBox.hidden = false; placeDrawer(); } else dock.lgBox.hidden = !on; paintConsole(); }
   function paintConsole() {
     ensureConsole(); if (!dock) return;
-    dock.logBtn.textContent = `Log (${LOGS.length})`;
+    dock.logBtn.textContent = `Log (${LOGS.length})`; if (att && dock.ttl) dock.ttl.textContent = `Console · ${LOGS.length} lines`;
     dock.pz.textContent = ctl.paused ? "Resume" : "Pause";
     if (!conOpenState) return;
     const lg = dock.lg, atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30;
@@ -103,10 +103,12 @@
   // never bigger than the window: a surface taller or wider than the window scrolls inside instead of hanging off the edge
   function fitInside(el, m) { const z = Number(getComputedStyle(el).zoom) || 1; el.style.maxWidth = `${(innerWidth - 2 * m) / z}px`; el.style.maxHeight = `${(innerHeight - 2 * m) / z}px`; if (!el.style.overflow) el.style.overflow = "auto"; el.style.boxSizing = "border-box"; }
   let bannerHost = null, dock = null;
+  // attached: the dock is the console drawer of the panel (same height, same colours, on the side with room); null on pages without the panel
+  let att = null;
   const DOCK_KEY = "msc.dock.pos";
   const dockStats = { total: 0, t0: 0, last: 0 };
   function dockClamp() {
-    if (!dock) return; fitInside(dock.box, 8); const r = dock.box.getBoundingClientRect(), w = innerWidth, h = innerHeight, m = 8;
+    if (!dock || att) return; fitInside(dock.box, 8); const r = dock.box.getBoundingClientRect(), w = innerWidth, h = innerHeight, m = 8;
     let x = Math.min(Math.max(m, r.left), Math.max(m, w - r.width - m)), y = Math.min(Math.max(m, r.top), Math.max(m, h - r.height - m));
     dock.box.style.left = x + "px"; dock.box.style.top = y + "px"; dock.box.style.right = "auto"; dock.box.style.bottom = "auto";
   }
@@ -114,33 +116,46 @@
     bannerHost = document.createElement("div"); bannerHost.id = "msc-banner-host"; bannerHost.attachShadow({ mode: "open" }); document.documentElement.appendChild(bannerHost);
     const root = bannerHost.shadowRoot;
     put(root, h`<style>
-      .box{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:min(380px,calc(100vw - 16px));color:#fff;font:13px/1.45 system-ui,"Segoe UI",sans-serif;border-radius:12px;box-shadow:0 8px 30px #0009;overflow:hidden;background:#2e5fa8;border:1px solid #fff3}
-      .box.ok{background:#1f7a4a}.box.bad{background:#a83232}.box.warn{background:#8a6a12}
-      .bar{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;cursor:grab;user-select:none;background:#0003;touch-action:none}
+      :host{all:initial}
+      .box{--bg:#151718;--bg2:#1b1e20;--panel:#202325;--panel2:#272b2e;--line:#3a4048;--fg:#e6e3de;--muted:#9aa2ae;--accent:#f0952e;--ok:#96c79c;--warn:#c7b073;--bad:#e07a7a;--st:var(--accent);
+        position:fixed;right:16px;bottom:16px;z-index:2147483646;width:min(380px,calc(100vw - 16px));display:flex;flex-direction:column;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-left:4px solid var(--st);box-shadow:0 8px 24px #0007;font:13px/1.4 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;overflow:hidden}
+      .box.light{--bg:#f3e7cf;--bg2:#ead9b8;--panel:#fffaf0;--panel2:#f6ebd3;--line:#d9b98a;--fg:#3b2410;--muted:#7a5d3c;--accent:#e0761f;--ok:#366341;--warn:#6b592f;--bad:#a83232}
+      @media (prefers-color-scheme:light){.box.auto{--bg:#f3e7cf;--bg2:#ead9b8;--panel:#fffaf0;--panel2:#f6ebd3;--line:#d9b98a;--fg:#3b2410;--muted:#7a5d3c;--accent:#e0761f;--ok:#366341;--warn:#6b592f;--bad:#a83232}}
+      .box.ok{--st:var(--ok)}.box.bad{--st:var(--bad)}.box.warn{--st:var(--warn)}
+      .bar{display:flex;align-items:center;gap:6px;padding:6px 8px 6px 10px;cursor:grab;user-select:none;background:var(--bg2);border-bottom:1px solid var(--line);touch-action:none}
       .bar:active{cursor:grabbing}.ttl{flex:1;font-weight:700;letter-spacing:.02em}
-      .ib{all:unset;cursor:pointer;padding:2px 8px;border-radius:6px;background:#fff2}.ib:hover{background:#fff4}.ib:focus-visible{outline:2px solid #fff}
-      .body{padding:10px 12px;display:grid;gap:8px}.box.min .body{display:none}
-      .msg{word-break:break-word}.prog{height:8px;border-radius:99px;background:#0004;overflow:hidden}.prog>i{display:block;height:100%;width:0;background:#fff;transition:width .25s}
-      .meta{display:flex;justify-content:space-between;gap:8px;font-size:12px;opacity:.9;font-variant-numeric:tabular-nums}
-      .acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{font:inherit;background:#fff3;color:#fff;border:1px solid #fff6;border-radius:8px;padding:3px 10px;cursor:pointer}.acts button:hover{background:#fff5}
-      .chip{position:fixed;right:16px;bottom:16px;z-index:2147483646;font:12px system-ui;background:#2e5fa8;color:#fff;border:1px solid #fff4;border-radius:99px;padding:4px 12px;cursor:pointer;display:none;box-shadow:0 4px 14px #0008}
-      .lgbox{display:grid;gap:6px}.lgbox[hidden]{display:none}.lg{margin:0;padding:8px;height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#0003;border-radius:8px;font:11.5px/1.4 ui-monospace,Consolas,monospace}.lg .warn{color:#ffe08a}.lg .ok{color:#b7f5c9}.lg .error{color:#ffc2bd}.lg .dim{opacity:.7}
+      .ib{all:unset;cursor:pointer;padding:0 8px;line-height:20px;border:1px solid var(--line);background:var(--panel2);color:var(--fg)}.ib:hover{border-color:var(--accent)}.ib:focus-visible{outline:2px solid var(--accent)}
+      .body{padding:8px 10px;display:grid;gap:8px;overflow:auto;min-height:0}.box.min .body{display:none}
+      .msg{word-break:break-word}.msg:empty{display:none}
+      .prog{height:6px;background:var(--panel2);border:1px solid var(--line);overflow:hidden}.prog>i{display:block;height:100%;width:0;background:var(--st);transition:width .25s}
+      .meta{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+      .acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);padding:2px 9px;cursor:pointer}.acts button:hover{border-color:var(--accent)}
+      .reqs{border:1px solid var(--line);background:var(--panel);padding:6px 8px;display:grid;gap:2px;font:11.5px/1.35 ui-monospace,Consolas,monospace}.reqs[hidden]{display:none}
+      .reqs .sum{color:var(--muted);font-family:inherit;white-space:normal}.reqs .row{display:flex;gap:8px}.reqs .u{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.reqs .t{color:var(--accent);font-variant-numeric:tabular-nums}.reqs .q{color:var(--muted)}
+      .chip{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:34px;height:34px;display:none;place-items:center;font:800 14px system-ui;background:var(--accent,#f0952e);color:#1a1206;border:0;border-radius:50%;cursor:pointer;box-shadow:0 4px 14px #0008}
+      .lgbox{display:grid;gap:6px;min-height:0}.lgbox[hidden]{display:none}
+      .lg{margin:0;padding:8px;height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--panel);border:1px solid var(--line);font:11.5px/1.4 ui-monospace,Consolas,monospace}
+      .lg .warn{color:var(--warn)}.lg .error{color:var(--bad)}.lg .ok{color:var(--ok)}.lg .debug{color:var(--muted)}
+      .box.attached{border-left-width:1px;border-top-color:var(--st);border-top-width:3px}.box.attached .bar{cursor:default}.box.attached #min,.box.attached #hide,.box.attached #logbtn,.box.attached #acts{display:none}.box.attached #shut{display:inline-block}
+      #shut{display:none}.box.attached .body{display:flex;flex-direction:column;flex:1}.box.attached .lgbox{display:flex;flex-direction:column;flex:1}.box.attached .lg{height:auto;flex:1;min-height:90px}
       @media (prefers-reduced-motion:reduce){.prog>i{transition:none}}</style>
-      <div class="box" id="box" role="status" aria-live="polite"><div class="bar" id="bar"><span class="ttl">MSClassic</span><button class="ib" id="min" title="Collapse or expand" aria-label="Collapse or expand">–</button><button class="ib" id="hide" title="Hide (a small button stays)" aria-label="Hide">×</button></div>
+      <div class="box auto" id="box" role="status" aria-live="polite"><div class="bar" id="bar"><span class="ttl" id="ttl">MSClassic</span><button class="ib" id="min" title="Collapse or expand" aria-label="Collapse or expand">–</button><button class="ib" id="hide" title="Hide (a small button stays)" aria-label="Hide">×</button><button class="ib" id="shut" title="Close the console" aria-label="Close the console">›</button></div>
       <div class="body"><div class="msg" id="msg"></div><div class="prog" id="prog" hidden><i id="fill"></i></div><div class="meta" id="meta" hidden><span id="pc"></span><span id="sp"></span><span id="eta"></span></div><div class="acts" id="acts"></div>
+      <div class="reqs" id="reqs" hidden></div>
       <div class="acts"><button id="logbtn" aria-expanded="false">Log (0)</button><span id="siteActs" class="acts"></span></div>
       <div class="lgbox" id="lgbox" hidden><div class="acts"><span id="dst" class="meta"></span><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dcl">Clear</button></div><pre class="lg" id="lg"></pre></div></div></div>
-      <button class="chip" id="chip">MSClassic</button>`);
+      <button class="chip" id="chip" title="Show the MSClassic card" aria-label="Show the MSClassic card">M</button>`);
     const box = root.getElementById("box"), bar = root.getElementById("bar"), chip = root.getElementById("chip");
     dock = { root, box, msg: root.getElementById("msg"), prog: root.getElementById("prog"), fill: root.getElementById("fill"), meta: root.getElementById("meta"), pc: root.getElementById("pc"), sp: root.getElementById("sp"), eta: root.getElementById("eta"), acts: root.getElementById("acts"), chip, hidden: false };
     xstore.get(DOCK_KEY).then((p) => { if (p) { box.style.left = p.x + "px"; box.style.top = p.y + "px"; box.style.right = "auto"; box.style.bottom = "auto"; if (p.min) box.classList.add("min"); } });
     const save = () => { const r = box.getBoundingClientRect(); xstore.set(DOCK_KEY, { x: Math.round(r.left), y: Math.round(r.top), min: box.classList.contains("min") }); };
     let drag = null;
-    bar.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) return; const r = box.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top }; bar.setPointerCapture(e.pointerId); });
+    bar.addEventListener("pointerdown", (e) => { if (att || e.target.closest("button")) return; const r = box.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top }; bar.setPointerCapture(e.pointerId); });
     bar.addEventListener("pointermove", (e) => { if (!drag) return; box.style.left = e.clientX - drag.dx + "px"; box.style.top = e.clientY - drag.dy + "px"; box.style.right = "auto"; box.style.bottom = "auto"; dockClamp(); });
     bar.addEventListener("pointerup", () => { if (drag) { drag = null; dockClamp(); save(); } });
     root.getElementById("min").addEventListener("click", () => { box.classList.toggle("min"); dockClamp(); save(); });
     root.getElementById("hide").addEventListener("click", () => { dock.hidden = true; box.style.display = "none"; chip.style.display = "block"; });
+    dock.ttl = root.getElementById("ttl"); dock.reqs = root.getElementById("reqs"); root.getElementById("shut").addEventListener("click", () => openConsole(false));
     dock.logBtn = root.getElementById("logbtn"); dock.lgBox = root.getElementById("lgbox"); dock.lg = root.getElementById("lg"); dock.pz = root.getElementById("dpz"); dock.st = root.getElementById("dst");
     dock.logBtn.onclick = () => openConsole(!conOpenState);
     // the page actions that used to be on the blue bar: here, in the one dock
@@ -162,11 +177,39 @@
     chip.addEventListener("click", () => { dock.hidden = false; box.style.display = ""; chip.style.display = "none"; dockClamp(); });
     addEventListener("resize", dockClamp); visualViewport?.addEventListener("resize", dockClamp); try { new ResizeObserver(dockClamp).observe(box); } catch { /* old browser */ } setInterval(dockClamp, 2000);
   }
+  // ---- the console as the panel's drawer: opens beside the panel on the side that has room, as tall as the panel, in the panel's colours
+  function placeDrawer() {
+    if (!att || !dock) return;
+    const el = att.el, r = el.getBoundingClientRect(), mini = el.classList.contains("mini");
+    if (!att.open || mini) { dock.box.style.display = "none"; if (!att.open) { att.dir = r.left + r.width / 2 > innerWidth / 2 ? "left" : "right"; } el.dataset.dir = att.dir; el.dataset.open = String(att.open && !mini); return; }
+    el.dataset.dir = att.dir; el.dataset.open = "true";
+    const room = att.dir === "left" ? r.left - 8 : innerWidth - r.right - 8, w = Math.max(220, Math.min(400, room));
+    const b = dock.box.style; dock.box.className = "box attached " + (el.classList.contains("light") ? "light" : el.classList.contains("dark") ? "dark" : "auto") + (dock.kind ? " " + dock.kind : "");
+    b.display = "flex"; b.width = w + "px"; b.height = r.height + "px"; b.top = r.top + "px"; b.bottom = "auto"; b.right = "auto"; b.maxWidth = "none"; b.maxHeight = "none"; b.left = (att.dir === "left" ? r.left - w : r.right) + "px";
+  }
+  /** What the extension is doing on the network right now: every request in flight and how many may run at once. */
+  function paintReqs() {
+    if (!dock || !dock.reqs) return; const v = MSC.requestsView?.();
+    if (!v || (!v.list.length && !v.perMin)) { dock.reqs.hidden = true; return; }
+    dock.reqs.hidden = false;
+    const sum = v.host + " · " + v.sent + " in flight" + (v.queued ? ", " + v.queued + " waiting" : "") + " · up to " + v.allowed + " at once (the site has taken " + (v.cap ?? "?") + " without a slow-down) · gap " + (v.gap ?? "?") + " ms · answers take " + (v.avgMs ?? "?") + " ms · " + v.perMin + " requests in the last minute";
+    dock.reqs.replaceChildren(); const s = document.createElement("div"); s.className = "sum"; s.textContent = sum; dock.reqs.append(s);
+    for (const r of v.list.slice(0, 12)) { const d = document.createElement("div"); d.className = "row" + (r.state === "queued" ? " q" : ""); const u = document.createElement("span"); u.className = "u"; u.textContent = r.state === "queued" ? "waiting for its turn" : "GET " + r.url; const tm = document.createElement("span"); tm.className = "t"; tm.textContent = r.ms < 1000 ? r.ms + " ms" : (r.ms / 1000).toFixed(1) + " s"; d.append(u, tm); dock.reqs.append(d); }
+  }
+  setInterval(() => { if (dock && (att ? att.open : conOpenState)) paintReqs(); }, 500);
+  const dockApi = {
+    attach(el) { att = { el, dir: "left", open: false }; ensureConsole(); if (!dock) return; dock.lgBox.hidden = false; dock.box.classList.add("attached"); setInterval(placeDrawer, 250); addEventListener("resize", placeDrawer); placeDrawer(); },
+    toggle() { openConsole(!(att?.open)); },
+    setOpen(on) { openConsole(!!on); },
+    isOpen: () => !!att?.open,
+    errors: () => LOGS.filter((e) => e.level === "error").length,
+    pausedNow: () => !!ctl.paused,
+  };
   const fmtDur = (ms) => (ms < 60000 ? Math.round(ms / 1000) + " s" : Math.floor(ms / 60000) + " min " + Math.round((ms % 60000) / 1000) + " s");
   function banner(text, { kind = "info", actions = [] } = {}) {
     if (!bannerHost) dockBuild();
     const d = dock, clean = String(text || "").replace(/^MSClassic:\s*/, "");
-    d.box.classList.remove("ok", "bad", "warn"); if (kind === "ok") d.box.classList.add("ok"); else if (kind === "bad") d.box.classList.add("bad"); else if (kind === "warn") d.box.classList.add("warn");
+    d.kind = kind === "ok" || kind === "bad" || kind === "warn" ? kind : ""; d.box.classList.remove("ok", "bad", "warn"); if (kind === "ok") d.box.classList.add("ok"); else if (kind === "bad") d.box.classList.add("bad"); else if (kind === "warn") d.box.classList.add("warn");
     d.msg.textContent = clean;
     // progress: "scanned 12 of 40: Name", "History 12 of 300", "List page 2 of 5": a bar, the rate and the time left
     const m = /(\d[\d,]*)\s+of\s+(\d[\d,]*)/i.exec(clean);
@@ -188,6 +231,7 @@
     step: { get: () => step, enumerable: true },
     log: { get: () => log, enumerable: true },
     openConsole: { get: () => openConsole, enumerable: true },
+    dockApi: { get: () => dockApi, enumerable: true },
     mscMovable: { get: () => mscMovable, enumerable: true },
     banner: { get: () => banner, enumerable: true },
     hideBanner: { get: () => hideBanner, enumerable: true },
