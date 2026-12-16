@@ -38,7 +38,25 @@
   // item pages go through the same learned pace as the data calls, and a "slow down" (429/503) waits (Retry-After, else longer
   // each time, up to 2 minutes) and tries the same page again: a scan that hit the limit used to skip every item left in a second
   // A fetch that gives up after 30 s: a request the site never answers must not freeze a scan (pause/resume cannot reach it).
+  // ---- a live view of the requests: each one in flight (what it is, how long it has run), the ones lined up for their turn, how long answers take
+  const INFLIGHT = new Map(), RECENT = []; let reqSeq = 0;
+  const shortUrl = (u) => { try { const x = new URL(u, location.href); return x.pathname + (x.search ? "?…" : ""); } catch { return String(u).slice(0, 60); } };
+  const sentNow = () => { let n = 0; for (const r of INFLIGHT.values()) if (r.state === "sent") n++; return n; };
+  const avgMs = () => { const l = RECENT.slice(-20); return l.length >= 3 ? Math.round(l.reduce((a, r) => a + r.ms, 0) / l.length) : null; };
+  /** How many requests may run at once now: enough to keep the site's clock busy (answer time / gap, plus one), never more than the cap learned for the site (hub). */
+  function parallelAllowed(size) { const cap = PACE?.parallelCap ?? size, ms = avgMs() ?? PACE?.avgMs, delay = Math.max(50, PACE?.delay || DELAY_MS); return Math.max(1, Math.min(size, cap, ms ? Math.ceil(ms / delay) + 1 : 2)); }
+  function requestsView() {
+    const now = Date.now(), list = [...INFLIGHT.values()].sort((a, b) => a.id - b.id).map((r) => ({ id: r.id, state: r.state, url: r.url, ms: now - r.t0 }));
+    const lastMin = RECENT.filter((r) => now - r.at < 60000).length;
+    return { host: location.hostname, list, sent: sentNow(), queued: list.length - sentNow(), allowed: parallelAllowed(PARALLEL_WANTED), cap: PACE?.parallelCap ?? null, gap: PACE?.delay ?? null, avgMs: avgMs(), perMin: lastMin, learnedAvgMs: PACE?.avgMs ?? null };
+  }
+  let PARALLEL_WANTED = 4;
   function tfetch(url, opts = {}, ms = 30000) {
+    const id = ++reqSeq, t0 = performance.now(), parallel = sentNow() + 1;
+    INFLIGHT.set(id, { id, url: shortUrl(url), t0: Date.now(), state: "sent" });
+    return tfetchRaw(url, opts, ms).then((resp) => { const took = Math.round(performance.now() - t0); INFLIGHT.delete(id); RECENT.push({ ms: took, ok: resp.ok, at: Date.now() }); if (RECENT.length > 200) RECENT.shift(); try { resp._msc = { ms: took, parallel }; } catch { /* frozen */ } return resp; }, (e) => { INFLIGHT.delete(id); throw e; });
+  }
+  function tfetchRaw(url, opts = {}, ms = 30000) {
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
     if (opts.signal) opts.signal.addEventListener("abort", () => ac.abort(), { once: true });
     return fetch(url, { ...opts, signal: ac.signal }).catch((e) => { if (e?.name === "AbortError" && !opts.signal?.aborted) { const x = new Error(`no answer in ${ms / 1000} s`); x.name = "TimeoutError"; throw x; } throw e; }).finally(() => clearTimeout(t));
@@ -49,9 +67,9 @@
       await gate();
       try { resp = await tfetch(`/items/${id}`, { credentials: "same-origin" }); }
       catch (e) { if (e?.name === "TimeoutError") { resp = { status: "timeout", ok: false, headers: new Headers() }; log("warn", `item page ${id}: no answer in 30 s, trying again (attempt ${attempt} of 8)`); continue; } resp = { status: 429, ok: false, headers: new Headers() }; }   /* blocked (Cloudflare 1015): treat as a slow-down */
-      if (resp.status !== 429 && resp.status !== 503 && resp.status !== 403) { paceEvent(resp.ok ? "ok" : "error", resp.status, `/items/${id}`); break; }
+      if (resp.status !== 429 && resp.status !== 503 && resp.status !== 403) { paceEvent(resp.ok ? "ok" : "error", resp.status, `/items/${id}`, 0, resp._msc); break; }
       const ra = Number(resp.headers.get("retry-after")), wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.max(backoff, 300000);
-      paceEvent("limit", resp.status, `/items/${id}`, wait); noticeRate(wait, `/items/${id}`);
+      paceEvent("limit", resp.status, `/items/${id}`, wait, resp._msc); noticeRate(wait, `/items/${id}`);
       log("warn", `item page ${id}: site said slow down (${resp.status}), waiting ${Math.round(wait / 1000)} s (attempt ${attempt} of 8)`);
       backoff = Math.min(backoff * 2, 120000); await rateWait(wait + Math.random() * 1000, Number.isFinite(ra) && ra > 0 ? `the site said to wait ${ra} s (Retry-After)` : `HTTP ${resp.status}, no wait time given, so our rule waits ${Math.round(wait / 60000)} min`);
     }
@@ -142,11 +160,11 @@
     else log("info", `pace for ${location.hostname}: ${PACE.delay} ms between requests${PACE.limitAt ? `; slowed down before at ${PACE.limitAt} ms (${PACE.limitAtTs})` : ""}; ${PACE.hits || 0} slow-downs in ${PACE.total || 0} requests`, { pace: PACE });
     return PACE;
   }
-  async function paceEvent(kind, status, url, waitMs = 0) {
+  async function paceEvent(kind, status, url, waitMs = 0, meta = null) {
     if (kind === "error" && status >= 400 && status < 500 && status !== 403 && status !== 429) kind = "ok";   /* 404 and the like: the site answered fine, the item just is not there */
     if (!PACE || PACE.local) { extraDelay = kind === "ok" ? Math.max(0, extraDelay - 5) : Math.min(1500, extraDelay + 150); if (PACE) PACE.delay = DELAY_MS + extraDelay; return; }
     const before = PACE.delay;
-    try { const r = await hubCall("/api/pace", "POST", { host: location.hostname, kind, status, wait_ms: waitMs }); const np = (r?.json || r?.data || r)?.pace; if (np) PACE = np; } catch { /* keep the last pace */ }
+    try { const r = await hubCall("/api/pace", "POST", { host: location.hostname, kind, status, wait_ms: waitMs, parallel: meta?.parallel, ms: meta?.ms }); const np = (r?.json || r?.data || r)?.pace; if (np) PACE = np; } catch { /* keep the last pace */ }
     if (PACE.delay !== before) log(kind === "ok" ? "info" : "warn", `pace ${before} → ${PACE.delay} ms: ${PACE.history?.at(-1)?.why || kind}${url ? " (" + String(url).split("?")[0] + ")" : ""}`, { pace: { delay: PACE.delay, limitAt: PACE.limitAt, hits: PACE.hits, okRun: PACE.okRun, statuses: PACE.statuses } });
   }
   // Every request to a site goes through here (or getJson / fetchItemPage, which do the same): the extension decides the speed from what
@@ -157,17 +175,23 @@
     try { r = await tfetch(url, opts); }
     catch (e) { if (e?.name !== "AbortError" && e?.name !== "TimeoutError") paceEvent("limit", "blocked", String(url), 300000); throw e; }
     const slow = r.status === 429 || r.status === 503 || r.status === 403, ra = Number(r.headers.get("retry-after"));
-    paceEvent(slow ? "limit" : r.ok ? "ok" : "error", r.status, String(url), slow && Number.isFinite(ra) && ra > 0 ? ra * 1000 : 0);
+    paceEvent(slow ? "limit" : r.ok ? "ok" : "error", r.status, String(url), slow && Number.isFinite(ra) && ra > 0 ? ra * 1000 : 0, r._msc);
     return r;
   }
+  let lastGateLog = 0;
   async function gate() {
+    const qid = ++reqSeq; INFLIGHT.set(qid, { id: qid, url: "waiting for its turn", t0: Date.now(), state: "queued" });
+    try { return await gateInner(); } finally { INFLIGHT.delete(qid); }
+  }
+  async function gateInner() {
     touchBar();
     await loadPace();
     // the slot comes from the extension's one clock per site (background.js), shared by every tab; this tab's own clock only if that is unreachable
-    let wait = null;
-    try { wait = (await chrome.runtime.sendMessage({ type: "msc-slot", host: location.hostname, delay: PACE.delay }))?.wait; } catch { /* extension reloading */ }
+    let wait = null, banned = false;
+    try { const r = await chrome.runtime.sendMessage({ type: "msc-slot", host: location.hostname, delay: PACE.delay }); wait = r?.wait; banned = !!r?.banned; } catch { /* extension reloading */ }
     if (!Number.isFinite(wait)) { const now = Date.now(); wait = Math.max(0, nextSlot - now); nextSlot = Math.max(now, nextSlot) + PACE.delay; }
-    if (wait > 1500) log("info", `waiting ${Math.round(wait / 1000)} s for this site's shared slot (another tab is using it, or a block is running)`);
+    // say what the wait is: a block (until it ends), or this page's own requests lined up behind each other (a job runs several at once, each takes the next turn on the site's one clock). Never "another tab" without knowing, and at most once in 30 s.
+    if (wait > 1500 && Date.now() - lastGateLog > 30000 && (banned || wait > 3 * PACE.delay + 1500)) { lastGateLog = Date.now(); log("info", banned ? `waiting ${Math.round(wait / 1000)} s: the site blocked us, the wait ends with the block` : `waiting ${Math.round(wait / 1000)} s: this page has ${Math.max(1, Math.round(wait / PACE.delay))} requests queued on the site's one clock (gap ${PACE.delay} ms)`); }
     if (wait) await sleep(wait);
   }
   // A polite GET: honours Retry-After on 429/503, backs off exponentially, and slows every later request down a little.
@@ -198,14 +222,14 @@
       if (resp.ok) {
         // a challenge or login page instead of the data: the request was not really answered
         if (!/json/i.test(H["content-type"] || "json")) { const txt = await resp.text(); log("error", `expected JSON from ${url.split("?")[0]} but got ${H["content-type"]} (${txt.length} chars): "${txt.replace(/\s+/g, " ").slice(0, 300)}"`, { headers: H }); paceEvent("limit", "challenge", url); if (attempt < tries) { await sleep(PACE?.delay * 4 || 3000); continue; } throw new Error(`${location.hostname} answered with a page instead of data (bot check or login?). Open ${location.origin} in this tab, then try again.`); }
-        paceEvent("ok", resp.status, url); return resp.json();
+        paceEvent("ok", resp.status, url, 0, resp._msc); return resp.json();
       }
       if ((resp.status === 429 || resp.status === 503 || (resp.status === 403 && attempt <= 3)) && attempt < tries) {   // 403 is often a short bot-check or rate block: wait and retry a few times, politely (no disguise); if it stays, the error says so
         const ra = Number(resp.headers.get("retry-after")), given = Number.isFinite(ra) && ra > 0;
         // a 403 here is Cloudflare's block (error 1015) already starting: asking again in seconds only makes it longer, so it waits like a block
         const blockWait = Math.min(300000 * 2 ** (attempt - 1), 2400000);
         const wait = given ? ra * 1000 : resp.status === 403 ? blockWait : backoff;
-        paceEvent("limit", resp.status, url, wait);
+        paceEvent("limit", resp.status, url, wait, resp._msc);
         noticeRate(wait, url);
         log("warn", `site said slow down (${resp.status}): waiting ${Math.round(wait / 1000)} s, attempt ${attempt} of ${tries}`);
         backoff = Math.min(backoff * 2, 60000);
@@ -216,13 +240,20 @@
     }
   }
   // Run tasks with limited parallelism; the gate above still spaces the requests.
+  // The number of lanes that really run is decided as it goes (parallelAllowed): enough to keep the site's one clock busy, never more than the hub learned the site tolerates.
   async function pool(items, size, worker) {
-    let i = 0;
+    let i = 0, active = 0, shown = 0; PARALLEL_WANTED = size;
     const lanes = Array.from({ length: Math.min(size, items.length) }, async () => {
-      while (i < items.length) { const mine = items[i++]; await worker(mine); }
+      while (i < items.length) {
+        const ok = parallelAllowed(size);
+        if (ok !== shown && Date.now() - lastParLog > 15000) { shown = ok; lastParLog = Date.now(); const v = requestsView(); log("info", `parallel requests: ${ok} at once (answers take ${v.avgMs ?? "?"} ms, gap ${v.gap ?? "?"} ms; the site has taken up to ${v.cap ?? "?"} without a slow-down)`); }
+        if (active >= ok) { await sleep(150); continue; }
+        const mine = items[i++]; active++; try { await worker(mine); } finally { active--; }
+      }
     });
     await Promise.all(lanes);
   }
+  let lastParLog = 0;
 
   // what the other parts use
   Object.defineProperties(MSC, {
@@ -240,5 +271,6 @@
     gate: { get: () => gate, enumerable: true },
     getJson: { get: () => getJson, enumerable: true },
     pool: { get: () => pool, enumerable: true },
+    requestsView: { get: () => requestsView, enumerable: true },
   });
 })();

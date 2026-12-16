@@ -18,11 +18,27 @@
     :host { all: initial; }
     /* Same tokens as the web apps (web-apps/shared/design/tokens.css): square corners, gold accent, 4px grid. */
     .panel { --bg:#151718; --bg2:#1b1e20; --panel:#202325; --panel2:#272b2e; --line:#3a4048; --fg:#e6e3de; --muted:#9aa2ae; --accent:#f0952e; --accent-fg:#1a1206; --link:#87b1d7; --ok:#96c79c; --warn:#c7b073; --bad:#db9393;
-      position:fixed; right:12px; bottom:12px; z-index:2147483647; width:min(420px, calc(100vw - 24px)); max-height:86vh; display:flex; flex-direction:column;
+      position:fixed; right:12px; bottom:12px; z-index:2147483647; width:min(420px, calc(100vw - 24px)); max-height:86vh; display:flex; flex-direction:row;
       background:var(--bg); color:var(--fg); border:1px solid var(--line); box-shadow:0 8px 24px rgba(0,0,0,.45);
       font:13px/1.4 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif; zoom:var(--scale,1); }
     @media (prefers-color-scheme: light) { .panel.auto { --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); } }
     .panel.light { --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); }
+    .main { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+    /* the rail: the console's flyout button and the reading controls, on the side the console opens to (the side with room) */
+    .rail { order:-1; width:30px; flex:none; display:flex; flex-direction:column; align-items:center; gap:6px; padding:6px 3px; background:var(--bg2); border-right:1px solid var(--line); }
+    .panel[data-dir=right] .rail { order:2; border-right:0; border-left:1px solid var(--line); }
+    .rail button { width:24px; height:24px; min-height:0; padding:0; display:grid; place-items:center; background:var(--panel2); border:1px solid var(--line); color:var(--fg); cursor:pointer; font-size:12px; line-height:1; border-radius:0; }
+    .rail button:hover { border-color:var(--accent); } .rail button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+    .rail .tog { color:var(--accent); font-weight:700; font-size:17px; }
+    .panel[data-dir=left][data-open=false] .tog::before, .panel[data-dir=right][data-open=true] .tog::before { content:"‹"; }
+    .panel[data-dir=left][data-open=true] .tog::before, .panel[data-dir=right][data-open=false] .tog::before { content:"›"; }
+    .rail .badge { min-width:18px; padding:0 3px; text-align:center; font-size:10px; font-weight:700; background:var(--bad,#c44); color:#fff; border-radius:9px; } .rail .badge[hidden] { display:none; }
+    /* minimised: one small round icon */
+    .mini-icon { display:none; }
+    .panel.mini { width:auto; max-height:none; border-radius:50%; background:var(--accent); border-color:var(--accent); }
+    .panel.mini .main, .panel.mini .rail { display:none; }
+    .panel.mini .mini-icon { display:grid; place-items:center; width:36px; height:36px; padding:0; border:0; border-radius:50%; background:var(--accent); color:var(--accent-fg); font:800 15px system-ui; cursor:pointer; }
+    .panel.mini .mini-icon:focus-visible { outline:2px solid var(--fg); outline-offset:2px; }
     header { display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--bg2); border-bottom:1px solid var(--line); }
     .brand { flex:1; min-width:0; }
     header h1 { font-size:14px; margin:0; letter-spacing:.02em; }
@@ -121,7 +137,8 @@
     host.id = "msc-panel-host";
     const root = host.attachShadow({ mode: "open" });
     put(root, h`<style>${STYLE}</style>
-      <div class="panel ${prefs.theme}" style="--scale:${prefs.scale}">
+      <div class="panel ${prefs.theme}${prefs.mini ? " mini" : ""}" style="--scale:${prefs.scale}" data-dir="left" data-open="false">
+        <div class="main">
         <header>
           <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small> <small id="verCheck" class="meta"></small> <button id="verRefresh" class="mini" type="button" title="Check the hub's version again">Refresh</button> <button id="getIcons" class="mini" type="button" title="Save every missing skill and item icon in the hub now">Get icons</button> <small id="iconsLeft" class="meta"></small></div>
           <button id="theme" title="Theme: match browser, dark or light" aria-label="Change theme">◐</button>
@@ -277,9 +294,37 @@
           <progress id="prog" value="0" max="1" class="hidden"></progress>
           <div class="status" id="status" role="status" aria-live="polite"></div>
         </footer>
+        </div>
+        <aside class="rail" aria-label="Console and reading controls">
+          <button class="tog" id="tog" type="button" title="Open or close the console (what the extension is doing, request by request)" aria-label="Open or close the console" aria-expanded="false"></button>
+          <button id="rp" type="button" title="Pause or resume the reading" aria-label="Pause or resume">⏸</button>
+          <button id="rs" type="button" title="Stop (what was read is kept)" aria-label="Stop">■</button>
+          <span class="badge" id="rerr" hidden title="Errors in the log"></span>
+        </aside>
+        <button class="mini-icon" id="expand" type="button" title="Open MSClassic Market" aria-label="Open MSClassic Market">M</button>
       </div>`);
     document.documentElement.appendChild(host);
     try { mscMovable(root.querySelector(".panel"), root.querySelector("header"), "panel"); } catch { /* fixed place */ }
+    try { MSC.dockApi?.attach(root.querySelector(".panel")); } catch (e) { log("error", `console drawer: ${e.message}`); }
+    // The game files are the truth about what an item is. When the game changed on this PC, or the sites showed items the files lack (the hub refuses those),
+    // the console says so and offers the extract again (the same offer the web apps make); asked once per situation, again after 6 hours.
+    const gameNotice = async () => {
+      try {
+        const r = await MSC.hubCall("/api/game/status"), st = r?.json || r?.data || r;
+        if (!st?.update || st.extract?.running) return;
+        const names = (st.refused?.items || []).map((i) => i.name), upd = !!st.update.available;
+        if (!upd && !names.length) return;
+        const sig = `${upd ? "u" : ""}${names.length}:${names.slice(0, 5).join("|")}`, seen = await getKey("msc.gameNotice.v1", null);
+        if (seen && seen.sig === sig && Date.now() - seen.at < 6 * 3600e3) return;
+        await setKey("msc.gameNotice.v1", { sig, at: Date.now() });
+        const what = [upd ? `the game changed since the last extract (${st.update.reason})` : "", names.length ? `${names.length} item(s) the sites list are not in the game files (${names.slice(0, 4).join(", ")}${names.length > 4 ? ", …" : ""})` : ""].filter(Boolean).join("; ");
+        banner(`The game files may be out of date: ${what}. Extract the latest data from the installed game? (It reads the game files only and takes a few minutes.)`, { kind: "warn", actions: [
+          { label: "Extract now", run: async () => { const x = await MSC.hubCall("/api/game/extract", "POST", {}); const ok = x?.ok !== false && (x?.json?.ok ?? true); log(ok ? "info" : "error", ok ? "game extract started: the hub imports it and reports what is new, edited and removed" : `game extract could not start: ${x?.json?.error || x?.status || "the hub said no"}`); MSC.hideBanner(); } },
+          { label: "Not now", run: () => MSC.hideBanner() }] });
+        MSC.dockApi?.setOpen?.(true);
+      } catch { /* hub off or older than this */ }
+    };
+    setTimeout(gameNotice, 9000); setInterval(gameNotice, 10 * 60000);
     // the mouse wheel over a number box or a dropdown changes its value (the page does not scroll while you do)
     root.addEventListener("wheel", (e) => {
       const t = e.target; if (!t || !t.matches) return;
@@ -329,7 +374,7 @@
     // Theme cycles: match browser → dark → light.
     $("#theme").addEventListener("click", () => {
       prefs.theme = prefs.theme === "auto" ? "dark" : prefs.theme === "dark" ? "light" : "auto";
-      root.querySelector(".panel").className = `panel ${prefs.theme}`;
+      { const pn = root.querySelector(".panel"); pn.classList.remove("auto", "dark", "light"); pn.classList.add(prefs.theme); }
       savePrefs();
       status(`Theme: ${prefs.theme === "auto" ? "match browser" : prefs.theme}`);
     });
@@ -338,10 +383,20 @@
       root.querySelector(".panel").style.setProperty("--scale", String(prefs.scale));
       savePrefs();
     });
-    $("#min").addEventListener("click", () => {
-      const b = $("#body");
-      b.classList.toggle("hidden");
-    });
+    // the icon and the full panel share the edge that is nearer the screen side, so the icon never jumps to the middle of the page
+    const setMini = (on) => {
+      const pn = root.querySelector(".panel"), o = pn.getBoundingClientRect(), keepRight = o.left + o.width / 2 > innerWidth / 2;
+      prefs.mini = !!on; pn.classList.toggle("mini", !!on); if (on) MSC.dockApi?.setOpen?.(false);
+      requestAnimationFrame(() => { const n = pn.getBoundingClientRect(), z = Number(getComputedStyle(pn).zoom) || 1; if (pn.style.left && pn.style.left !== "auto") pn.style.left = (keepRight ? o.right - n.width : o.left) / z + "px"; });
+      savePrefs();
+    };
+    $("#min").addEventListener("click", () => setMini(true));
+    $("#expand").addEventListener("click", () => setMini(false));
+    // the rail: the console flyout (it opens on the side with room, as tall as the panel) and the reading controls
+    $("#tog").addEventListener("click", () => MSC.dockApi?.toggle());
+    $("#rp").addEventListener("click", () => { MSC.ctl.paused = !MSC.ctl.paused; });
+    $("#rs").addEventListener("click", () => { MSC.ctl.stopped = true; MSC.ctl.paused = false; log("warn", "stop requested: what was read so far is kept"); });
+    setInterval(() => { const a = MSC.dockApi; if (!a) return; $("#rp").textContent = a.pausedNow() ? "▶" : "⏸"; $("#tog").setAttribute("aria-expanded", String(a.isOpen())); const n = a.errors(); const b = $("#rerr"); b.hidden = !n; b.textContent = n > 99 ? "99+" : String(n); }, 500);
 
     // Categories filter, sorting and the list.
     function fillCats() {
