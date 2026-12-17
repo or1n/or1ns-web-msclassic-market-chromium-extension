@@ -414,7 +414,7 @@
     $("#tog").addEventListener("click", () => MSC.dockApi?.toggle());
     $("#rp").addEventListener("click", () => { MSC.ctl.paused = !MSC.ctl.paused; });
     $("#rs").addEventListener("click", () => { MSC.ctl.stopped = true; MSC.ctl.paused = false; log("warn", "stop requested: what was read so far is kept"); });
-    setInterval(() => { const a = MSC.dockApi; if (!a) return; $("#rp").textContent = a.pausedNow() ? "▶" : "⏸"; $("#tog").setAttribute("aria-expanded", String(a.isOpen())); const n = a.errors(); const b = $("#rerr"); b.hidden = !n; b.textContent = n > 99 ? "99+" : String(n); }, 500);
+    setInterval(() => { if (document.hidden) return; const a = MSC.dockApi; if (!a) return; $("#rp").textContent = a.pausedNow() ? "▶" : "⏸"; $("#tog").setAttribute("aria-expanded", String(a.isOpen())); const n = a.errors(); const b = $("#rerr"); b.hidden = !n; b.textContent = n > 99 ? "99+" : String(n); }, 500);
 
     // Categories filter, sorting and the list.
     function fillCats() {
