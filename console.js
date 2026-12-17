@@ -104,7 +104,14 @@
   function fitInside(el, m) { const z = Number(getComputedStyle(el).zoom) || 1; el.style.maxWidth = `${(innerWidth - 2 * m) / z}px`; el.style.maxHeight = `${(innerHeight - 2 * m) / z}px`; if (!el.style.overflow) el.style.overflow = "auto"; el.style.boxSizing = "border-box"; }
   let bannerHost = null, dock = null;
   // attached: the dock is the console drawer of the panel (same height, same colours, on the side with room); null on pages without the panel
-  let att = null;
+  let att = null, standaloneOk = false;   // standaloneOk: the page has no panel (checked a few seconds after load), so the dock may show as its own card
+  /** The one place that shows or hides the dock: attached, the drawer's own state decides; alone, only on pages without the panel. Never a loose card in between. */
+  function showDock() {
+    if (!dock) return;
+    if (att) { placeDrawer(); return; }
+    if (!standaloneOk || dock.hidden) { dock.box.style.display = "none"; return; }
+    dock.box.style.display = ""; dockClamp();
+  }
   const DOCK_KEY = "msc.dock.pos";
   const dockStats = { total: 0, t0: 0, last: 0 };
   function dockClamp() {
@@ -146,6 +153,7 @@
       <div class="lgbox" id="lgbox" hidden><div class="acts"><span id="dst" class="meta"></span><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dcl">Clear</button></div><pre class="lg" id="lg"></pre></div></div></div>
       <button class="chip" id="chip" title="Show the MSClassic card" aria-label="Show the MSClassic card">M</button>`);
     const box = root.getElementById("box"), bar = root.getElementById("bar"), chip = root.getElementById("chip");
+    box.style.display = "none"; setTimeout(() => { standaloneOk = !att; showDock(); }, 4500);
     dock = { root, box, msg: root.getElementById("msg"), prog: root.getElementById("prog"), fill: root.getElementById("fill"), meta: root.getElementById("meta"), pc: root.getElementById("pc"), sp: root.getElementById("sp"), eta: root.getElementById("eta"), acts: root.getElementById("acts"), chip, hidden: false };
     xstore.get(DOCK_KEY).then((p) => { if (p) { box.style.left = p.x + "px"; box.style.top = p.y + "px"; box.style.right = "auto"; box.style.bottom = "auto"; if (p.min) box.classList.add("min"); } });
     const save = () => { const r = box.getBoundingClientRect(); xstore.set(DOCK_KEY, { x: Math.round(r.left), y: Math.round(r.top), min: box.classList.contains("min") }); };
@@ -174,7 +182,7 @@
     root.getElementById("dpz").onclick = () => { ctl.paused = !ctl.paused; log("warn", ctl.paused ? "paused by you" : "resumed"); };
     root.getElementById("dcl").onclick = () => { LOGS.length = 0; paintConsole(); };
     root.getElementById("dcp").onclick = () => { navigator.clipboard?.writeText(LOGS.map(fmtLine).join(String.fromCharCode(10))); log("info", "copied the log to the clipboard"); };
-    chip.addEventListener("click", () => { dock.hidden = false; box.style.display = ""; chip.style.display = "none"; dockClamp(); });
+    chip.addEventListener("click", () => { dock.hidden = false; chip.style.display = "none"; showDock(); });
     addEventListener("resize", dockClamp); visualViewport?.addEventListener("resize", dockClamp); try { new ResizeObserver(dockClamp).observe(box); } catch { /* old browser */ } setInterval(dockClamp, 2000);
   }
   // ---- the console as the panel's drawer: opens beside the panel on the side that has room, as tall as the panel, in the panel's colours
@@ -184,7 +192,7 @@
     if (!att.open || mini) { dock.box.style.display = "none"; if (!att.open) { att.dir = r.left + r.width / 2 > innerWidth / 2 ? "left" : "right"; } el.dataset.dir = att.dir; el.dataset.open = String(att.open && !mini); return; }
     el.dataset.dir = att.dir; el.dataset.open = "true";
     const room = att.dir === "left" ? r.left - 8 : innerWidth - r.right - 8, w = Math.max(220, Math.min(400, room));
-    const b = dock.box.style; dock.box.className = "box attached " + (el.classList.contains("light") ? "light" : el.classList.contains("dark") ? "dark" : "auto") + (dock.kind ? " " + dock.kind : "");
+    const b = dock.box.style, cls = "box attached " + (el.classList.contains("light") ? "light" : el.classList.contains("dark") ? "dark" : "auto") + (dock.kind ? " " + dock.kind : ""); if (dock.box.className !== cls) dock.box.className = cls;
     b.display = "flex"; b.width = w + "px"; b.height = r.height + "px"; b.top = r.top + "px"; b.bottom = "auto"; b.right = "auto"; b.maxWidth = "none"; b.maxHeight = "none"; b.left = (att.dir === "left" ? r.left - w : r.right) + "px";
   }
   /** What the extension is doing on the network right now: every request in flight and how many may run at once. */
@@ -222,9 +230,9 @@
     } else if (kind !== "info") { d.prog.hidden = true; d.meta.hidden = true; dockStats.total = 0; }
     put(d.acts, actions.map((a, i) => h`<button data-a="${i}">${a.label}</button>`));
     d.acts.querySelectorAll("button[data-a]").forEach((b) => b.addEventListener("click", () => actions[Number(b.dataset.a)].run()));
-    if (!d.hidden) { d.box.style.display = ""; dockClamp(); }
+    showDock();
   }
-  const hideBanner = () => { if (dock) { dock.msg.textContent = ""; dock.prog.hidden = true; dock.meta.hidden = true; put(dock.acts, ""); if (!dock.hidden) dock.box.style.display = "none"; } };
+  const hideBanner = () => { if (dock) { dock.msg.textContent = ""; dock.prog.hidden = true; dock.meta.hidden = true; put(dock.acts, ""); if (!att && !dock.hidden) dock.box.style.display = "none"; } };
 
   // what the other parts use
   Object.defineProperties(MSC, {
