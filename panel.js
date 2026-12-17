@@ -405,7 +405,7 @@
       // placed in the same frame (the square is 36 px wide at zoom 1): no wait, no jump
       const n = pn.getBoundingClientRect(), z = Number(getComputedStyle(pn).zoom) || 1;
       if (pn.style.left && pn.style.left !== "auto") pn.style.left = (keepRight ? o.right - n.width : o.left) / z + "px";
-      void z0; MSC.dockApi?.refresh?.();
+      void z0; MSC.dockApi?.refresh?.(); pn.__mscClamp?.(); setTimeout(() => pn.__mscClamp?.(), 120);
       savePrefs();
     };
     $("#min").addEventListener("click", () => setMini(true));
