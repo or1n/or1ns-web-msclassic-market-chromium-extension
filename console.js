@@ -232,9 +232,9 @@
     dock.reqs.replaceChildren(); const s = document.createElement("div"); s.className = "sum"; s.textContent = sum; dock.reqs.append(s);
     for (const r of v.list.slice(0, 12)) { const d = document.createElement("div"); d.className = "row" + (r.state === "queued" ? " q" : ""); const u = document.createElement("span"); u.className = "u"; u.textContent = r.state === "queued" ? "waiting for its turn" : "GET " + r.url; const tm = document.createElement("span"); tm.className = "t"; tm.textContent = r.ms < 1000 ? r.ms + " ms" : (r.ms / 1000).toFixed(1) + " s"; d.append(u, tm); dock.reqs.append(d); }
   }
-  setInterval(() => { if (dock && (att ? att.open : conOpenState)) paintReqs(); }, 500);
+  setInterval(() => { if (!document.hidden && dock && (att ? att.open : conOpenState)) paintReqs(); }, 500);
   const dockApi = {
-    attach(el) { att = { el, dir: "left", open: false, place: placePref }; el.__mscMove = placeDrawer; ensureConsole(); if (!dock) return; dock.lgBox.hidden = false; dock.box.classList.add("attached"); try { new ResizeObserver(placeDrawer).observe(el); } catch { /* old browser */ } setInterval(placeDrawer, 1000); addEventListener("resize", placeDrawer); placeDrawer(); },
+    attach(el) { att = { el, dir: "left", open: false, place: placePref }; el.__mscMove = placeDrawer; ensureConsole(); if (!dock) return; dock.lgBox.hidden = false; dock.box.classList.add("attached"); try { new ResizeObserver(placeDrawer).observe(el); } catch { /* old browser */ } setInterval(() => { if (!document.hidden) placeDrawer(); }, 1000); addEventListener("resize", placeDrawer); placeDrawer(); },
     toggle() { openConsole(!(att?.open)); },
     setOpen(on) { openConsole(!!on); },
     isOpen: () => !!att?.open,
