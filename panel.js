@@ -811,7 +811,25 @@
     $("#hGender").addEventListener("change", (e) => { prefs.gender = e.target.value; savePrefs(); $("#gender").value = prefs.gender; render(); renderHunt(); });
     drawHuntForm();
 
+    // Hunt on the hub's saved scans: the hub keeps every listing's notable stats (listing_stats), so the rules run there, on the newest scan of every item,
+    // whether or not this page scanned anything just now. Without the hub the old local filter below still works on what this page scanned.
+    let huntSeq = 0;
+    async function renderHuntHub() {
+      const my = ++huntSeq, rules = hf.stats.filter((r) => r.stat), lists = huntParams();
+      const cats = [...new Set(lists.map((p) => p.cat).filter(Boolean))], subs = cats.length === 1 && cats[0] === "Equip" ? [...new Set(lists.map((p) => p.sub).filter(Boolean))] : [];
+      const q = new URLSearchParams({ stats: rules.map((r) => `${r.stat}:${Number(r.min) || 0}`).join(","), match: hf.match === "any" ? "any" : "all", cat: cats.join(","), job: jobsOf().join(","), sort: $("#hSort").value || "price", limit: "300", within: String(Math.round(Number($("#hWin").value) / 60)) });
+      if (subs.length) q.set("sub", subs.join(",")); if (hf.lvMin) q.set("lvMin", String(hf.lvMin)); if (hf.lvMax) q.set("lvMax", String(hf.lvMax)); if (hf.name.trim()) q.set("name", hf.name.trim());
+      if (hf.slots === "clean") q.set("clean", "1"); else if (hf.slots) q.set("slots", String(hf.slots));
+      let r; try { r = await getHub("/api/hunt-stats?" + q); } catch (e) { hs(`The hub could not answer: ${e.message}`, "bad"); return; }
+      if (my !== huntSeq) return;   // a newer question is already on its way
+      const want = prefs.gender || "any", rows = r.rows.filter((x) => { const g = genderOfId(x.game_id); return !g || want === "any" || g === want; });
+      const label = (k) => STATS.find(([s]) => s === k)?.[1] || k;
+      const line = (x) => h`${Object.entries(x.stats).map(([k, v]) => h`<span class="${rules.some((y) => y.stat === k) ? "on" : ""}" title="${v.lo != null ? `the game's range: ${v.lo} to ${v.hi}` : "no game range known"}">${label(k)} ${v.value}${v.lo != null && (v.value > v.hi || v.value < v.lo) ? " ⚠" : ""}</span> `)}`;
+      put($("#hResults"), rows.length ? hitTable(rows.slice(0, 100).map((x) => hitHtml({ name: x.name, lvl: x.level ?? "?", href: `https://cozy.markets/items/${x.item_id}`, r: x, line: line(x) }))) : "");
+      hs(`${rows.length} match(es) from the hub's saved scans (${r.items_with_matches} items; the newest scan of each)${rows.length < r.matches ? ` · ${r.matches - rows.length} more filtered or cut` : ""}${rows.length ? "" : " · nothing saved matches: scan these items to add more"}`, rows.length ? "ok" : "warn");
+    }
     function renderHunt() {
+      if (hubOn) { renderHuntHub(); return; }
       if (!hunt) { put($("#hResults"), ""); return; }
       const rules = hf.stats.filter((r) => r.stat), winMs = Number($("#hWin").value) * 1000, sort = $("#hSort").value;
       const lo = Number(hf.lvMin) || 0, hi = Number(hf.lvMax) || 0;
@@ -840,7 +858,7 @@
       hs(`${hits.length} match(es) · ${hunt.items.length} items scanned (last ${scannedWin} min, ${ago(hunt.scannedAt)})${noStat ? ` · ${noStat} listings show none of these stats` : ""}${winMs / 60000 > scannedWin ? " · widen the scan window to see older listings: scan again" : ""}`, hits.length ? "ok" : "warn");
     }
     $("#hAgain").addEventListener("click", () => {
-      if (!hunt) return hs("Nothing scanned yet: press Scan these items first.", "warn");
+      if (!hunt && !hubOn) return hs("Nothing scanned yet: press Scan these items first.", "warn");
       renderHunt();
     });
     for (const id of ["#hWin", "#hSort"]) $(id).addEventListener("change", renderHunt);
