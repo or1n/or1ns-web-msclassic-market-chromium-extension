@@ -266,6 +266,7 @@
                 <progress id="hProg" value="0" max="1" class="hidden"></progress>
                 <div class="status" id="hStatus" role="status"></div>
               </div>
+              <div class="meta" id="hFlagBar" role="status"></div>
               <div class="list" id="hResults"></div>
             </section>
 
@@ -609,7 +610,7 @@
     // One found listing, with everything needed to walk to it: price, how long ago, where (channel, room, map), who and the shop name.
     const whereOf = (r) => [r.channel != null ? `Ch ${r.channel}` : null, r.room != null ? `Room ${r.room}` : null, /^free market\s*<\d+>$/i.test(String(r.map_name || "").trim()) ? null : r.map_name].filter(Boolean).join(" \u00b7 ");   // the room is already said: no second "Free Market <n>"
     // One listing = one table row (compact: the list is a table, the columns are the things you compare). Rows are wrapped by hitTable().
-    const hitHtml = ({ name, lvl, href, r, line }) => h`
+    const hitHtml = ({ name, lvl, href, r, line, flag }) => h`
       <tr class="hit" role="row">
         <td class="price">${fmt(r.price)}</td>
         <td><span class="name" title="${name}">${name}</span>${lvl != null ? h` <span class="meta">Lv ${lvl}</span>` : ""}</td>
@@ -617,7 +618,7 @@
         <td class="meta">${r.listed_at ? (ago(r.listed_at)) : "unknown"}</td>
         <td class="meta">${whereOf(r) || "unknown"}</td>
         <td class="meta">${r.shop ? (r.shop) : "unknown"}${r.shop_title ? h`<br>“${r.shop_title}”` : ""}</td>
-        <td>${href ? h`<a href="${href}">open</a>` : ""}</td>
+        <td>${href ? h`<a href="${href}">open</a>` : ""}${flag ? h` <button type="button" class="mini" data-flag="sold" data-item="${flag.item_id}" data-sig="${flag.sig}" data-price="${r.price}" title="Sold or gone: left out of this tab and every MSClassic app for good">Sold</button> <button type="button" class="mini" data-flag="hidden" data-item="${flag.item_id}" data-sig="${flag.sig}" data-price="${r.price}" title="Hide this listing everywhere (you can undo it right after)">Hide</button>` : ""}</td>
       </tr>`;
     const hitTable = (rows) => h`<table class="hits"><thead><tr><th>Price</th><th>Item</th><th>Stats</th><th>Listed</th><th>Where</th><th>Seller / shop</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
     // After "Scan selected": the cheapest listing of every scanned item, cheapest against its usual price first.
@@ -751,7 +752,8 @@
       { const on = jobsOf(); root.querySelectorAll("#hJobs [data-job]").forEach((c) => { c.checked = on.includes(c.dataset.job); }); } $("#hLvMin").value = hf.lvMin; $("#hLvMax").value = hf.lvMax; $("#hName").value = hf.name; $("#hMatch").value = hf.match; $("#hSlots").value = hf.slots || "";
       put($("#hStats"), hf.stats.map((r, i) => h`<div class="srow" data-i="${i}">
         <select data-f="stat" aria-label="Stat ${i + 1}">${STATS.map(([k, l]) => h`<option value="${k}" ?selected=${k === r.stat}>${l}</option>`)}</select>
-        <label class="meta">at least +<input data-f="min" type="number" min="0" step="1" value="${r.min}" aria-label="Minimum ${i + 1}"></label>
+        <select data-f="op" aria-label="Compare ${i + 1}" title="How the listing's value is compared with the number">${[[">=", "at least"], ["<=", "at most"], ["=", "exactly"], [">", "more than"], ["<", "less than"]].map(([o, l]) => h`<option value="${o}" ?selected=${o === (r.op || ">=")}>${l}</option>`)}</select>
+        <label class="meta"><input data-f="min" type="number" step="1" value="${r.min}" aria-label="Value ${i + 1}"></label>
         <button type="button" class="trash" data-rm="${i}" title="Remove this stat" aria-label="Remove stat ${i + 1}" ?disabled=${hf.stats.length < 2}>🗑</button></div>`));
       $("#hList").textContent = huntSummary();
     }
@@ -817,7 +819,7 @@
     async function renderHuntHub() {
       const my = ++huntSeq, rules = hf.stats.filter((r) => r.stat), lists = huntParams();
       const cats = [...new Set(lists.map((p) => p.cat).filter(Boolean))], subs = cats.length === 1 && cats[0] === "Equip" ? [...new Set(lists.map((p) => p.sub).filter(Boolean))] : [];
-      const q = new URLSearchParams({ stats: rules.map((r) => `${r.stat}:${Number(r.min) || 0}`).join(","), match: hf.match === "any" ? "any" : "all", cat: cats.join(","), job: jobsOf().join(","), sort: $("#hSort").value || "price", limit: "300", within: String(Math.round(Number($("#hWin").value) / 60)) });
+      const q = new URLSearchParams({ stats: rules.map((r) => `${r.stat}${r.op || ">="}${Number(r.min) || 0}`).join(","), match: hf.match === "any" ? "any" : "all", cat: cats.join(","), job: jobsOf().join(","), sort: $("#hSort").value || "price", limit: "300", within: String(Math.round(Number($("#hWin").value) / 60)) });
       if (subs.length) q.set("sub", subs.join(",")); if (hf.lvMin) q.set("lvMin", String(hf.lvMin)); if (hf.lvMax) q.set("lvMax", String(hf.lvMax)); if (hf.name.trim()) q.set("name", hf.name.trim());
       if (hf.slots === "clean") q.set("clean", "1"); else if (hf.slots) q.set("slots", String(hf.slots));
       let r, older = false; try { r = await getHub("/api/hunt-stats?" + q); if (!r.rows.length && q.get("within") !== "0") { q.set("within", "0"); const o = await getHub("/api/hunt-stats?" + q); if (o.rows.length) { r = o; older = true; } } } catch (e) { hs(`The hub could not answer: ${e.message}`, "bad"); return; }   // nothing inside the window: the newest older matches, marked
@@ -825,9 +827,20 @@
       const want = prefs.gender || "any", rows = r.rows.filter((x) => { const g = genderOfId(x.game_id); return !g || want === "any" || g === want; });
       const label = (k) => STATS.find(([s]) => s === k)?.[1] || k;
       const line = (x) => h`${Object.entries(x.stats).map(([k, v]) => h`<span class="${rules.some((y) => y.stat === k) ? "on" : ""}" title="${v.lo != null ? `the game's range: ${v.lo} to ${v.hi}` : "no game range known"}">${label(k)} ${v.value}${v.lo != null && (v.value > v.hi || v.value < v.lo) ? " ⚠" : ""}</span> `)}`;
-      put($("#hResults"), rows.length ? hitTable(rows.slice(0, 100).map((x) => hitHtml({ name: x.name, lvl: x.level ?? "?", href: `https://cozy.markets/items/${x.item_id}`, r: x, line: line(x) }))) : "");
+      put($("#hResults"), rows.length ? hitTable(rows.slice(0, 100).map((x) => hitHtml({ name: x.name, lvl: x.level ?? "?", href: `https://cozy.markets/items/${x.item_id}`, r: x, line: line(x), flag: { item_id: x.item_id, sig: `${x.price}|${x.listed_at}|${x.channel}|${x.room}` } }))) : "");
       hs(`${older ? "Nothing matching was listed in the chosen window: showing older saved listings. " : ""}${rows.length} match(es) from the hub's saved scans (${r.items_with_matches} items; the newest scan of each)${rows.length < r.matches ? ` · ${r.matches - rows.length} more filtered or cut` : ""}${rows.length ? "" : " · nothing saved matches: scan these items to add more"}`, rows.length ? "ok" : "warn");
     }
+    // Sold / Hide: the hub keeps the flag (listing_flags), so the listing stays out of this tab and of every other app, also when a later scan brings it back.
+    let lastFlag = null;
+    $("#hResults").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-flag]"); if (!b) return;
+      const flag = { item_id: Number(b.dataset.item), sig: b.dataset.sig, price: Number(b.dataset.price), reason: b.dataset.flag };
+      b.disabled = true; const r = await MSC.hubCall("/api/listing-flags", "POST", flag);
+      if (!(r?.ok)) { b.disabled = false; hs(`Could not save that: ${r?.json?.error || r?.status || "the hub did not answer"}`, "bad"); return; }
+      b.closest("tr")?.remove(); lastFlag = flag;
+      put($("#hFlagBar"), h`Marked ${flag.reason === "sold" ? "sold" : "hidden"}: it is left out in every app. <button type="button" class="mini" id="hUndo">Undo</button>`);
+      $("#hUndo").addEventListener("click", async () => { if (!lastFlag) return; await MSC.hubCall("/api/listing-flags", "POST", { ...lastFlag, restore: true }); lastFlag = null; put($("#hFlagBar"), ""); renderHunt(); });
+    });
     function renderHunt() {
       if (hubOn) { renderHuntHub(); return; }
       if (!hunt) { put($("#hResults"), ""); return; }
