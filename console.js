@@ -109,6 +109,7 @@
       hd.addEventListener("pointerup", end); hd.addEventListener("pointercancel", end);
       if (isBtn) hd.addEventListener("click", (e) => { if (justMoved) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
     };
+    el.__mscClamp = () => { clamp(); requestAnimationFrame(clamp); };   // after the panel changes size (minimise, open): back inside the window at once
     bind(handle, false); if (extra) bind(extra, true);
     addEventListener("resize", clampSoon); visualViewport?.addEventListener("resize", clampSoon); try { new ResizeObserver(clampSoon).observe(el); } catch { /* old browser */ }
     requestAnimationFrame(clamp); setInterval(clampSoon, 4000);   // a safety net: whatever moved it (zoom, a page script, a saved place from a bigger window), it comes back inside
