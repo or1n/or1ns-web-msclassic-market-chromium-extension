@@ -186,8 +186,8 @@
     const setPlace = (p, keep) => { placePref = p; if (att) att.place = p; for (const k of ["top", "side", "bottom"]) root.getElementById("pl-" + k).setAttribute("aria-pressed", String(k === p)); if (!keep) xstore.set(PLK, p); placeDrawer(); };
     for (const k of ["top", "side", "bottom"]) root.getElementById("pl-" + k).addEventListener("click", () => setPlace(k));
     dock.setPlace = setPlace;
-    setFont(12, true); xstore.get(FSK).then((v) => { if (v) setFont(v, true); }); xstore.get(PLK).then((p) => setPlace(p === "top" || p === "bottom" ? p : "side", true));
     dock.logBtn = root.getElementById("logbtn"); dock.lgBox = root.getElementById("lgbox"); dock.lg = root.getElementById("lg"); dock.pz = root.getElementById("dpz"); dock.st = root.getElementById("dst");
+    setFont(12, true); xstore.get(FSK).then((v) => { if (v) setFont(v, true); }); xstore.get(PLK).then((p) => setPlace(p === "top" || p === "bottom" ? p : "side", true));
     dock.logBtn.onclick = () => openConsole(!conOpenState);
     // the page actions that used to be on the blue bar: here, in the one dock
     const sa = root.getElementById("siteActs");
