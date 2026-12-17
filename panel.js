@@ -820,13 +820,13 @@
       const q = new URLSearchParams({ stats: rules.map((r) => `${r.stat}:${Number(r.min) || 0}`).join(","), match: hf.match === "any" ? "any" : "all", cat: cats.join(","), job: jobsOf().join(","), sort: $("#hSort").value || "price", limit: "300", within: String(Math.round(Number($("#hWin").value) / 60)) });
       if (subs.length) q.set("sub", subs.join(",")); if (hf.lvMin) q.set("lvMin", String(hf.lvMin)); if (hf.lvMax) q.set("lvMax", String(hf.lvMax)); if (hf.name.trim()) q.set("name", hf.name.trim());
       if (hf.slots === "clean") q.set("clean", "1"); else if (hf.slots) q.set("slots", String(hf.slots));
-      let r; try { r = await getHub("/api/hunt-stats?" + q); } catch (e) { hs(`The hub could not answer: ${e.message}`, "bad"); return; }
+      let r, older = false; try { r = await getHub("/api/hunt-stats?" + q); if (!r.rows.length && q.get("within") !== "0") { q.set("within", "0"); const o = await getHub("/api/hunt-stats?" + q); if (o.rows.length) { r = o; older = true; } } } catch (e) { hs(`The hub could not answer: ${e.message}`, "bad"); return; }   // nothing inside the window: the newest older matches, marked
       if (my !== huntSeq) return;   // a newer question is already on its way
       const want = prefs.gender || "any", rows = r.rows.filter((x) => { const g = genderOfId(x.game_id); return !g || want === "any" || g === want; });
       const label = (k) => STATS.find(([s]) => s === k)?.[1] || k;
       const line = (x) => h`${Object.entries(x.stats).map(([k, v]) => h`<span class="${rules.some((y) => y.stat === k) ? "on" : ""}" title="${v.lo != null ? `the game's range: ${v.lo} to ${v.hi}` : "no game range known"}">${label(k)} ${v.value}${v.lo != null && (v.value > v.hi || v.value < v.lo) ? " ⚠" : ""}</span> `)}`;
       put($("#hResults"), rows.length ? hitTable(rows.slice(0, 100).map((x) => hitHtml({ name: x.name, lvl: x.level ?? "?", href: `https://cozy.markets/items/${x.item_id}`, r: x, line: line(x) }))) : "");
-      hs(`${rows.length} match(es) from the hub's saved scans (${r.items_with_matches} items; the newest scan of each)${rows.length < r.matches ? ` · ${r.matches - rows.length} more filtered or cut` : ""}${rows.length ? "" : " · nothing saved matches: scan these items to add more"}`, rows.length ? "ok" : "warn");
+      hs(`${older ? "Nothing matching was listed in the chosen window: showing older saved listings. " : ""}${rows.length} match(es) from the hub's saved scans (${r.items_with_matches} items; the newest scan of each)${rows.length < r.matches ? ` · ${r.matches - rows.length} more filtered or cut` : ""}${rows.length ? "" : " · nothing saved matches: scan these items to add more"}`, rows.length ? "ok" : "warn");
     }
     function renderHunt() {
       if (hubOn) { renderHuntHub(); return; }
