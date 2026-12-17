@@ -36,6 +36,7 @@
   async function sendToHub(path, body) {
     const r = await hubCall(path, "POST", body);
     log(r.ok ? "ok" : "error", `hub POST ${path} -> ${r.status || r.error || "no answer"}`);
+    if (r.status === 401) log("error", "the hub did not accept this extension's token (it was revoked, or the hub could not issue one). Allow this device again from the hub (POST /api/ext/allow) or restart the browser.");
     if (!r.ok) throw new Error(`hub answered HTTP ${r.status}`);
     return r.json;
   }

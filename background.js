@@ -6,13 +6,37 @@
 const HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/[^/]+:8770\/\*$/.test(h)).slice(0, -2);
 // Every site this worker reads (meowdb's CDN, skill icons) goes at the speed the extension learned for that site (hub /api/pace),
 // one request at a time per site, like the pages' own requests; each answer is reported so the pace keeps learning.
+// ---- this device's write token: every write the worker sends to the hub carries it (X-Hub-Token). The hub issues it once per browser start to this
+// extension only; it lives in chrome.storage.session (memory, gone when the browser closes), never in the pages. A revoked device is refused a new one.
+let TOKEN = null, enrolling = null, tokenError = null;
+async function deviceId() { const s = await chrome.storage.local.get("deviceId"); if (s.deviceId) return s.deviceId; const id = crypto.randomUUID(); await chrome.storage.local.set({ deviceId: id }); return id; }
+async function hubToken(fresh = false) {
+  if (!fresh) { if (TOKEN) return TOKEN; try { const s = await chrome.storage.session.get("hubToken"); if (s.hubToken) return (TOKEN = s.hubToken); } catch { /* no session storage */ } }
+  enrolling ||= (async () => {
+    try {
+      const r = await fetch(`${HUB}/api/ext/token`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device: await deviceId(), name: `Chrome extension ${chrome.runtime.getManifest().version}` }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.token) { TOKEN = j.token; tokenError = null; try { await chrome.storage.session.set({ hubToken: TOKEN }); } catch { /* memory only */ } return TOKEN; }
+      tokenError = j.error || `HTTP ${r.status}`; return null;
+    } catch (e) { tokenError = String(e); return null; } finally { enrolling = null; }
+  })();
+  return enrolling;
+}
+/** fetch to the hub: reads as they are, writes with the token (one new enrolment and one retry when the hub says 401). */
+async function hubFetch(url, opts = {}) {
+  const m = String(opts.method || "GET").toUpperCase(); if (m === "GET" || m === "HEAD") return fetch(url, opts);
+  const go = async (fresh) => { const tok = await hubToken(fresh); return fetch(url, { ...opts, headers: { ...(opts.headers || {}), ...(tok ? { "X-Hub-Token": tok } : {}) } }); };
+  let r = await go(false);
+  if (r.status === 401) { TOKEN = null; try { await chrome.storage.session.remove("hubToken"); } catch { /* none */ } r = await go(true); }
+  return r;
+}
 const PACES = {}, NEXT = {};
 async function siteFetch(url, opts = {}) {
   const host = new URL(url).hostname;
   if (!PACES[host]) { try { PACES[host] = (await (await fetch(`${HUB}/api/pace?host=${encodeURIComponent(host)}`, { cache: "no-store" })).json()).pace; } catch { PACES[host] = { delay: 1000 }; } }
   const wait = takeSlot(host, PACES[host].delay || 1000);
   if (wait) await new Promise((z) => setTimeout(z, wait));
-  const report = async (kind, status, waitMs = 0) => { try { const j = await (await fetch(`${HUB}/api/pace`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host, kind, status, wait_ms: waitMs }) })).json(); if (j?.pace) PACES[host] = j.pace; } catch { /* hub off: keep the last pace */ } };
+  const report = async (kind, status, waitMs = 0) => { try { const j = await (await hubFetch(`${HUB}/api/pace`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host, kind, status, wait_ms: waitMs }) })).json(); if (j?.pace) PACES[host] = j.pace; } catch { /* hub off: keep the last pace */ } };
   let r; try { r = await fetch(url, opts); } catch (e) { report("limit", "blocked", 300000); throw e; }
   const slow = r.status === 429 || r.status === 503 || r.status === 403, ra = Number(r.headers.get("retry-after"));
   report(slow ? "limit" : r.ok || (r.status >= 400 && r.status < 500) ? "ok" : "error", r.status, slow && ra > 0 ? ra * 1000 : 0);
@@ -33,6 +57,7 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (!fromSelf(sender)) return;
   if (msg?.type === "msc-reload") { send({ ok: true }); setTimeout(() => chrome.runtime.reload(), 200); return; }   // D1: an old extension reloads itself on one click
   if (msg?.type === "msc-slot" && msg.host) { const banned = (BAN[msg.host] || 0) > Date.now(); send({ wait: takeSlot(msg.host, Math.max(50, Number(msg.delay) || 1000)), banned }); return; }
+  if (msg?.type === "msc-token-state") { send({ ok: !!TOKEN, error: tokenError }); return; }
   if (msg?.type === "msc-ban" && msg.host) { BAN[msg.host] = Math.max(BAN[msg.host] || 0, Number(msg.until) || 0); send({ ok: true }); }
 });
 const CHECK_MINUTES = 1;
@@ -112,7 +137,7 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (body && body.length > RELAY_MAX_BYTES) { send({ ok: false, status: 413, error: "body too large" }); return; }
   (async () => {
     try {
-      const r = await fetch(HUB + msg.path, { method: msg.method || "GET", headers: { "Content-Type": "application/json" }, body, cache: "no-store" });
+      const r = await hubFetch(HUB + msg.path, { method: msg.method || "GET", headers: { "Content-Type": "application/json" }, body, cache: "no-store" });
       let json = null; try { json = await r.json(); } catch { /* no body */ }
       send({ ok: r.ok, status: r.status, json });
     } catch (e) { send({ ok: false, status: 0, error: String(e) }); }
@@ -124,7 +149,7 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
 // reads every icon the hub does not have yet and hands the bytes to the hub (data/icons/meowdb). MSClassic recoloured items
 // (Warrior Potion is purple there), so these replace the GMS pictures. Runs after start and every 6 hours; each step is logged.
 async function hubLog(level, msg, data) {
-  try { await fetch(`${HUB}/api/ext-log`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: [{ t: new Date().toISOString(), level, msg, host: "background", step: "icons", data }] }) }); } catch { /* hub off */ }
+  try { await hubFetch(`${HUB}/api/ext-log`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: [{ t: new Date().toISOString(), level, msg, host: "background", step: "icons", data }] }) }); } catch { /* hub off */ }
 }
 let iconSyncRunning = false;
 async function syncMeowdbIcons() {
@@ -146,13 +171,13 @@ async function syncMeowdbIcons() {
       const b = new Uint8Array(await resp.arrayBuffer());
       if (!(b[0] === 0x89 && b[1] === 0x50)) { miss++; missIds.push(id); continue; }   // not a PNG (an error page)
       let s = ""; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
-      const p = await fetch(`${HUB}/api/icons/meowdb/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data_base64: btoa(s) }) }).catch(() => null);
+      const p = await hubFetch(`${HUB}/api/icons/meowdb/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data_base64: btoa(s) }) }).catch(() => null);
       if (p?.ok) ok++; else fail++;
       gap = Math.max(80, Math.round(gap * 0.98));
       /* the speed is the learned pace (siteFetch) */
     }
   } catch (e) { await hubLog("error", `icons: stopped (${e.message})`, { stack: String(e.stack || "").slice(0, 800) }); }
-  finally { if (missIds.length) await fetch(`${HUB}/api/icons/meowdb-miss`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: missIds }) }).catch(() => {}); iconSyncRunning = false; await hubLog("info", `icons: done in ${Math.round((Date.now() - t0) / 1000)} s: ${ok} kept, ${miss} not on meowdb, ${fail} failed`); }
+  finally { if (missIds.length) await hubFetch(`${HUB}/api/icons/meowdb-miss`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: missIds }) }).catch(() => {}); iconSyncRunning = false; await hubLog("info", `icons: done in ${Math.round((Date.now() - t0) / 1000)} s: ${ok} kept, ${miss} not on meowdb, ${fail} failed`); }
 }
 // Skill icons (Buff Watch, BWatcher, skill builds) from meowdb.com, kept in the hub so every app and BWatcher can draw them.
 let skillSyncRunning = false;
@@ -165,7 +190,7 @@ async function syncSkillIcons() {
     for (const { id, url } of list) {
       try { const resp = await siteFetch(url, { cache: "no-store" }); if (!resp.ok) { fail++; continue; } const b = new Uint8Array(await resp.arrayBuffer()); if (!(b[0] === 0x89 && b[1] === 0x50)) { fail++; continue; }
         let s = ""; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
-        const p = await fetch(`${HUB}/api/icons/skill/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data_base64: btoa(s) }) }); if (p.ok) ok++; else fail++;
+        const p = await hubFetch(`${HUB}/api/icons/skill/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data_base64: btoa(s) }) }); if (p.ok) ok++; else fail++;
       } catch { fail++; }
     }
   } catch (e) { await hubLog("error", `skill icons: stopped (${e.message})`); }
