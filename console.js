@@ -84,27 +84,40 @@
   // it remembers where you put it and always stays fully inside the window, also after the window is resized. ----
   // One behaviour for every surface the extension draws (the status bar, the console, the panel, the dock): drag by the title, the place is remembered per
   // site kind, and the surface always stays fully inside the window, also when the window is resized or the surface grows.
-  function mscMovable(el, handle, key) {
+  function mscMovable(el, handle, key, extra) {
     if (!el || !handle || el.dataset.mscMovable) return; el.dataset.mscMovable = "1";
     const K = "msc.pos." + key, M = 8;
-    // a surface drawn with CSS zoom (the panel's size setting) has its left/top scaled too: screen places are divided by the zoom
-    // before they are written back, or each check pushed it a little further (it crept to the bottom-right corner)
+    // a surface drawn with CSS zoom (the panel's size setting) has its left/top scaled too: screen places are divided by the zoom before they are written back
     const Z = () => Number(getComputedStyle(el).zoom) || 1;
-    const clamp = () => { fitInside(el, M); const r = el.getBoundingClientRect(); if (!r.width) return; const x = Math.min(Math.max(M, r.left), Math.max(M, innerWidth - r.width - M)), y = Math.min(Math.max(M, r.top), Math.max(M, innerHeight - r.height - M)); if (Math.abs(x - r.left) > 0.5 || Math.abs(y - r.top) > 0.5) { const z = Z(); el.style.left = x / z + "px"; el.style.top = y / z + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; } };
-    xstore.get(K).then((p) => { if (p && !drag) { const z = Z(); el.style.left = p.x / z + "px"; el.style.top = p.y / z + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; clamp(); } });
-    handle.style.cursor = "grab"; handle.style.touchAction = "none";
-    let drag = null;
-    handle.addEventListener("pointerdown", (e) => { if (e.button || e.target.closest("button, select, input, a")) return; const r = el.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top }; try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ } handle.style.cursor = "grabbing"; });
-    handle.addEventListener("pointermove", (e) => { if (!drag) return; { const z = Z(); el.style.left = (e.clientX - drag.dx) / z + "px"; el.style.top = (e.clientY - drag.dy) / z + "px"; } el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; clamp(); });
-    handle.addEventListener("pointerup", () => { if (!drag) return; drag = null; handle.style.cursor = "grab"; clamp(); const r = el.getBoundingClientRect(); xstore.set(K, { x: Math.round(r.left), y: Math.round(r.top) }); });
-    addEventListener("resize", clamp); visualViewport?.addEventListener("resize", clamp); try { new ResizeObserver(clamp).observe(el); } catch { /* old browser */ }
-    requestAnimationFrame(clamp); setInterval(clamp, 2000);   // a safety net: whatever moved it (zoom, a page script, a saved place from a bigger window), it comes back inside
+    let drag = null, raf = 0, nx = 0, ny = 0, justMoved = false;
+    const place = (x, y) => { const z = Z(); el.style.left = x / z + "px"; el.style.top = y / z + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; };
+    const inside = (x, y, w, h) => [Math.min(Math.max(M, x), Math.max(M, innerWidth - w - M)), Math.min(Math.max(M, y), Math.max(M, innerHeight - h - M))];
+    const clamp = () => { if (drag) return; fitInside(el, M); const r = el.getBoundingClientRect(); if (!r.width) return; const [x, y] = inside(r.left, r.top, r.width, r.height); if (Math.abs(x - r.left) > 1 || Math.abs(y - r.top) > 1) place(x, y); };
+    let clampQ = 0; const clampSoon = () => { if (!clampQ) clampQ = requestAnimationFrame(() => { clampQ = 0; clamp(); }); };
+    xstore.get(K).then((p) => { if (p && !drag) { place(p.x, p.y); clamp(); } });
+    // while dragging: one write per frame, from the size measured at the start (no layout reads), and whatever follows the surface (the console) moves in the same frame
+    const frame = () => { raf = 0; if (!drag) return; const [x, y] = inside(nx - drag.dx, ny - drag.dy, drag.w, drag.h); place(x, y); try { el.__mscMove?.(); } catch { /* the follower is gone */ } };
+    const bind = (hd, isBtn) => {
+      hd.style.touchAction = "none"; if (!isBtn) hd.style.cursor = "grab";
+      hd.addEventListener("pointerdown", (e) => { if (e.button || (!isBtn && e.target.closest("button, select, input, a"))) return; const r = el.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, w: r.width, h: r.height, on: !isBtn, id: e.pointerId }; if (!isBtn) { try { hd.setPointerCapture(e.pointerId); } catch { /* ignore */ } } });
+      hd.addEventListener("pointermove", (e) => {
+        if (!drag) return;
+        if (!drag.on) { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return; drag.on = true; try { hd.setPointerCapture(drag.id); } catch { /* ignore */ } }
+        nx = e.clientX; ny = e.clientY; if (!raf) raf = requestAnimationFrame(frame);
+      });
+      const end = () => { if (!drag) return; const was = drag.on; drag = null; if (raf) { cancelAnimationFrame(raf); raf = 0; } if (!was) return; if (isBtn) { justMoved = true; setTimeout(() => { justMoved = false; }, 0); } clamp(); try { el.__mscMove?.(); } catch { /* gone */ } const r = el.getBoundingClientRect(); xstore.set(K, { x: Math.round(r.left), y: Math.round(r.top) }); };
+      hd.addEventListener("pointerup", end); hd.addEventListener("pointercancel", end);
+      if (isBtn) hd.addEventListener("click", (e) => { if (justMoved) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+    };
+    bind(handle, false); if (extra) bind(extra, true);
+    addEventListener("resize", clampSoon); visualViewport?.addEventListener("resize", clampSoon); try { new ResizeObserver(clampSoon).observe(el); } catch { /* old browser */ }
+    requestAnimationFrame(clamp); setInterval(clampSoon, 4000);   // a safety net: whatever moved it (zoom, a page script, a saved place from a bigger window), it comes back inside
   }
-  // never bigger than the window: a surface taller or wider than the window scrolls inside instead of hanging off the edge
-  function fitInside(el, m) { const z = Number(getComputedStyle(el).zoom) || 1; el.style.maxWidth = `${(innerWidth - 2 * m) / z}px`; el.style.maxHeight = `${(innerHeight - 2 * m) / z}px`; if (!el.style.overflow) el.style.overflow = "auto"; el.style.boxSizing = "border-box"; }
+  // never bigger than the window: a surface taller or wider than the window scrolls inside instead of hanging off the edge (styles are written only when they change)
+  function fitInside(el, m) { const z = Number(getComputedStyle(el).zoom) || 1, w = `${(innerWidth - 2 * m) / z}px`, h = `${(innerHeight - 2 * m) / z}px`; if (el.style.maxWidth !== w) el.style.maxWidth = w; if (el.style.maxHeight !== h) el.style.maxHeight = h; if (!el.style.overflow) el.style.overflow = "auto"; if (el.style.boxSizing !== "border-box") el.style.boxSizing = "border-box"; }
   let bannerHost = null, dock = null;
   // attached: the dock is the console drawer of the panel (same height, same colours, on the side with room); null on pages without the panel
-  let att = null, standaloneOk = false;   // standaloneOk: the page has no panel (checked a few seconds after load), so the dock may show as its own card
+  let att = null, standaloneOk = false, placePref = "side";   // standaloneOk: the page has no panel (checked a few seconds after load), so the dock may show as its own card
   /** The one place that shows or hides the dock: attached, the drawer's own state decides; alone, only on pages without the panel. Never a loose card in between. */
   function showDock() {
     if (!dock) return;
@@ -124,10 +137,11 @@
     const root = bannerHost.shadowRoot;
     put(root, h`<style>
       :host{all:initial}
-      .box{--bg:#151718;--bg2:#1b1e20;--panel:#202325;--panel2:#272b2e;--line:#3a4048;--fg:#e6e3de;--muted:#9aa2ae;--accent:#f0952e;--ok:#96c79c;--warn:#c7b073;--bad:#e07a7a;--st:var(--accent);
+      *{scrollbar-width:thin;scrollbar-color:var(--line) transparent}*::-webkit-scrollbar{width:10px;height:10px}*::-webkit-scrollbar-track{background:transparent}*::-webkit-scrollbar-thumb{background:var(--line);border:2px solid transparent;background-clip:content-box;border-radius:6px}*::-webkit-scrollbar-thumb:hover{background:var(--muted);background-clip:content-box;border:2px solid transparent}*::-webkit-scrollbar-corner{background:transparent}
+      .box{color-scheme:dark;--bg:#151718;--bg2:#1b1e20;--panel:#202325;--panel2:#272b2e;--line:#3a4048;--fg:#e6e3de;--muted:#9aa2ae;--accent:#f0952e;--ok:#96c79c;--warn:#c7b073;--bad:#e07a7a;--st:var(--accent);
         position:fixed;right:16px;bottom:16px;z-index:2147483646;width:min(380px,calc(100vw - 16px));display:flex;flex-direction:column;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-left:4px solid var(--st);box-shadow:0 8px 24px #0007;font:13px/1.4 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;overflow:hidden}
-      .box.light{--bg:#f3e7cf;--bg2:#ead9b8;--panel:#fffaf0;--panel2:#f6ebd3;--line:#d9b98a;--fg:#3b2410;--muted:#7a5d3c;--accent:#e0761f;--ok:#366341;--warn:#6b592f;--bad:#a83232}
-      @media (prefers-color-scheme:light){.box.auto{--bg:#f3e7cf;--bg2:#ead9b8;--panel:#fffaf0;--panel2:#f6ebd3;--line:#d9b98a;--fg:#3b2410;--muted:#7a5d3c;--accent:#e0761f;--ok:#366341;--warn:#6b592f;--bad:#a83232}}
+      .box.light{color-scheme:light;--bg:#f3e7cf;--bg2:#ead9b8;--panel:#fffaf0;--panel2:#f6ebd3;--line:#d9b98a;--fg:#3b2410;--muted:#7a5d3c;--accent:#e0761f;--ok:#366341;--warn:#6b592f;--bad:#a83232}
+      @media (prefers-color-scheme:light){.box.auto{color-scheme:light;--bg:#f3e7cf;--bg2:#ead9b8;--panel:#fffaf0;--panel2:#f6ebd3;--line:#d9b98a;--fg:#3b2410;--muted:#7a5d3c;--accent:#e0761f;--ok:#366341;--warn:#6b592f;--bad:#a83232}}
       .box.ok{--st:var(--ok)}.box.bad{--st:var(--bad)}.box.warn{--st:var(--warn)}
       .bar{display:flex;align-items:center;gap:6px;padding:6px 8px 6px 10px;cursor:grab;user-select:none;background:var(--bg2);border-bottom:1px solid var(--line);touch-action:none}
       .bar:active{cursor:grabbing}.ttl{flex:1;font-weight:700;letter-spacing:.02em}
@@ -139,18 +153,19 @@
       .acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);padding:2px 9px;cursor:pointer}.acts button:hover{border-color:var(--accent)}
       .reqs{border:1px solid var(--line);background:var(--panel);padding:6px 8px;display:grid;gap:2px;font:11.5px/1.35 ui-monospace,Consolas,monospace}.reqs[hidden]{display:none}
       .reqs .sum{color:var(--muted);font-family:inherit;white-space:normal}.reqs .row{display:flex;gap:8px}.reqs .u{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.reqs .t{color:var(--accent);font-variant-numeric:tabular-nums}.reqs .q{color:var(--muted)}
-      .chip{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:34px;height:34px;display:none;place-items:center;font:800 14px system-ui;background:var(--accent,#f0952e);color:#1a1206;border:0;border-radius:50%;cursor:pointer;box-shadow:0 4px 14px #0008}
+      .chip{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:36px;height:36px;display:none;place-items:center;font:800 15px "Segoe UI Variable","Segoe UI",system-ui,sans-serif;background:var(--accent,#f0952e);color:#1a1206;border:1px solid var(--accent,#f0952e);border-radius:0;cursor:pointer;box-shadow:0 8px 24px #0007}
       .lgbox{display:grid;gap:6px;min-height:0}.lgbox[hidden]{display:none}
-      .lg{margin:0;padding:8px;height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--panel);border:1px solid var(--line);font:11.5px/1.4 ui-monospace,Consolas,monospace}
+      .lg{margin:0;padding:8px;height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--panel);border:1px solid var(--line);font:var(--lf,11.5px)/1.4 ui-monospace,Consolas,monospace}
+      .fs{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.fs input[type=range]{flex:1;min-width:60px;accent-color:var(--accent)}.fs input[type=number]{width:3.4em;background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:1px 4px;font:inherit;text-align:center;appearance:textfield}.fs input[type=number]::-webkit-inner-spin-button{appearance:none}
       .lg .warn{color:var(--warn)}.lg .error{color:var(--bad)}.lg .ok{color:var(--ok)}.lg .debug{color:var(--muted)}
-      .box.attached{border-left-width:1px;border-top-color:var(--st);border-top-width:3px}.box.attached .bar{cursor:default}.box.attached #min,.box.attached #hide,.box.attached #logbtn,.box.attached #acts{display:none}.box.attached #shut{display:inline-block}
-      #shut{display:none}.box.attached .body{display:flex;flex-direction:column;flex:1}.box.attached .lgbox{display:flex;flex-direction:column;flex:1}.box.attached .lg{height:auto;flex:1;min-height:90px}
+      .box.attached{border-left-width:1px;border-top-color:var(--st);border-top-width:3px}.box.attached .bar{cursor:default}.box.attached #min,.box.attached #hide,.box.attached #logbtn,.box.attached #acts{display:none}
+      .pl{display:none}.box.attached .pl{display:inline-block}.pl[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.box.attached .body{display:flex;flex-direction:column;flex:1}.box.attached .lgbox{display:flex;flex-direction:column;flex:1}.box.attached .lg{height:auto;flex:1;min-height:90px}
       @media (prefers-reduced-motion:reduce){.prog>i{transition:none}}</style>
-      <div class="box auto" id="box" role="status" aria-live="polite"><div class="bar" id="bar"><span class="ttl" id="ttl">MSClassic</span><button class="ib" id="min" title="Collapse or expand" aria-label="Collapse or expand">–</button><button class="ib" id="hide" title="Hide (a small button stays)" aria-label="Hide">×</button><button class="ib" id="shut" title="Close the console" aria-label="Close the console">›</button></div>
+      <div class="box auto" id="box" role="status" aria-live="polite"><div class="bar" id="bar"><span class="ttl" id="ttl">MSClassic</span><button class="ib" id="min" title="Collapse or expand" aria-label="Collapse or expand">–</button><button class="ib" id="hide" title="Hide (a small button stays)" aria-label="Hide">×</button><button class="ib pl" id="pl-top" title="Console above the panel" aria-label="Console above the panel">⤒</button><button class="ib pl" id="pl-side" title="Console beside the panel" aria-label="Console beside the panel">⇆</button><button class="ib pl" id="pl-bottom" title="Console below the panel" aria-label="Console below the panel">⤓</button></div>
       <div class="body"><div class="msg" id="msg"></div><div class="prog" id="prog" hidden><i id="fill"></i></div><div class="meta" id="meta" hidden><span id="pc"></span><span id="sp"></span><span id="eta"></span></div><div class="acts" id="acts"></div>
       <div class="reqs" id="reqs" hidden></div>
       <div class="acts"><button id="logbtn" aria-expanded="false">Log (0)</button><span id="siteActs" class="acts"></span></div>
-      <div class="lgbox" id="lgbox" hidden><div class="acts"><span id="dst" class="meta"></span><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dcl">Clear</button></div><pre class="lg" id="lg"></pre></div></div></div>
+      <div class="lgbox" id="lgbox" hidden><div class="acts"><span id="dst" class="meta"></span><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dcl">Clear</button></div><div class="fs"><span>Text</span><input type="range" id="fsr" min="9" max="24" step="1" aria-label="Console text size"><input type="number" id="fsn" min="9" max="24" step="1" aria-label="Console text size in pixels"><span>px</span></div><pre class="lg" id="lg"></pre></div></div></div>
       <button class="chip" id="chip" title="Show the MSClassic card" aria-label="Show the MSClassic card">M</button>`);
     const box = root.getElementById("box"), bar = root.getElementById("bar"), chip = root.getElementById("chip");
     box.style.display = "none"; setTimeout(() => { standaloneOk = !att; showDock(); }, 4500);
@@ -163,7 +178,15 @@
     bar.addEventListener("pointerup", () => { if (drag) { drag = null; dockClamp(); save(); } });
     root.getElementById("min").addEventListener("click", () => { box.classList.toggle("min"); dockClamp(); save(); });
     root.getElementById("hide").addEventListener("click", () => { dock.hidden = true; box.style.display = "none"; chip.style.display = "block"; });
-    dock.ttl = root.getElementById("ttl"); dock.reqs = root.getElementById("reqs"); root.getElementById("shut").addEventListener("click", () => openConsole(false));
+    dock.ttl = root.getElementById("ttl"); dock.reqs = root.getElementById("reqs"); const FSK = "msc.console.font", PLK = "msc.console.place", fsr = root.getElementById("fsr"), fsn = root.getElementById("fsn");
+    const setFont = (v, keep) => { v = Math.min(24, Math.max(9, Math.round(Number(v) || 12))); fsr.value = fsn.value = String(v); dock.lg.style.setProperty("--lf", v + "px"); if (!keep) xstore.set(FSK, v); };
+    fsr.addEventListener("input", () => setFont(fsr.value)); fsn.addEventListener("change", () => setFont(fsn.value));
+    fsn.addEventListener("wheel", (e) => { e.preventDefault(); setFont(Number(fsn.value) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+    fsr.addEventListener("wheel", (e) => { e.preventDefault(); setFont(Number(fsr.value) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+    const setPlace = (p, keep) => { placePref = p; if (att) att.place = p; for (const k of ["top", "side", "bottom"]) root.getElementById("pl-" + k).setAttribute("aria-pressed", String(k === p)); if (!keep) xstore.set(PLK, p); placeDrawer(); };
+    for (const k of ["top", "side", "bottom"]) root.getElementById("pl-" + k).addEventListener("click", () => setPlace(k));
+    dock.setPlace = setPlace;
+    setFont(12, true); xstore.get(FSK).then((v) => { if (v) setFont(v, true); }); xstore.get(PLK).then((p) => setPlace(p === "top" || p === "bottom" ? p : "side", true));
     dock.logBtn = root.getElementById("logbtn"); dock.lgBox = root.getElementById("lgbox"); dock.lg = root.getElementById("lg"); dock.pz = root.getElementById("dpz"); dock.st = root.getElementById("dst");
     dock.logBtn.onclick = () => openConsole(!conOpenState);
     // the page actions that used to be on the blue bar: here, in the one dock
@@ -188,12 +211,17 @@
   // ---- the console as the panel's drawer: opens beside the panel on the side that has room, as tall as the panel, in the panel's colours
   function placeDrawer() {
     if (!att || !dock) return;
-    const el = att.el, r = el.getBoundingClientRect(), mini = el.classList.contains("mini");
-    if (!att.open || mini) { dock.box.style.display = "none"; if (!att.open) { att.dir = r.left + r.width / 2 > innerWidth / 2 ? "left" : "right"; } el.dataset.dir = att.dir; el.dataset.open = String(att.open && !mini); return; }
-    el.dataset.dir = att.dir; el.dataset.open = "true";
-    const room = att.dir === "left" ? r.left - 8 : innerWidth - r.right - 8, w = Math.max(220, Math.min(400, room));
-    const b = dock.box.style, cls = "box attached " + (el.classList.contains("light") ? "light" : el.classList.contains("dark") ? "dark" : "auto") + (dock.kind ? " " + dock.kind : ""); if (dock.box.className !== cls) dock.box.className = cls;
-    b.display = "flex"; b.width = w + "px"; b.height = r.height + "px"; b.top = r.top + "px"; b.bottom = "auto"; b.right = "auto"; b.maxWidth = "none"; b.maxHeight = "none"; b.left = (att.dir === "left" ? r.left - w : r.right) + "px";
+    const el = att.el, r = el.getBoundingClientRect(), mini = el.classList.contains("mini"), b = dock.box.style;
+    if (!att.open || mini) { if (b.display !== "none") b.display = "none"; if (!att.open) { att.dir = r.left + r.width / 2 > innerWidth / 2 ? "left" : "right"; } el.dataset.dir = att.dir; el.dataset.place = att.place; el.dataset.open = "false"; return; }
+    const cls = "box attached " + (el.classList.contains("light") ? "light" : el.classList.contains("dark") ? "dark" : "auto") + (dock.kind ? " " + dock.kind : ""); if (dock.box.className !== cls) dock.box.className = cls;
+    let w, h, x, y, pl = att.place;
+    // above / below: as wide as the panel; falls back to the side when there is less than 140 px of room there
+    if (pl === "top" && r.top - 8 < 140) pl = "side"; if (pl === "bottom" && innerHeight - r.bottom - 8 < 140) pl = "side";
+    if (pl === "top" || pl === "bottom") { w = r.width; h = Math.min(320, pl === "top" ? r.top - 8 : innerHeight - r.bottom - 8); x = r.left; y = pl === "top" ? r.top - h : r.bottom; }
+    else { const room = att.dir === "left" ? r.left - 8 : innerWidth - r.right - 8; w = Math.max(220, Math.min(400, room)); h = r.height; y = r.top; x = att.dir === "left" ? r.left - w : r.right; }
+    el.dataset.dir = att.dir; el.dataset.place = pl; el.dataset.open = "true";
+    const set = (k, v) => { if (b[k] !== v) b[k] = v; };
+    set("display", "flex"); set("width", w + "px"); set("height", h + "px"); set("top", y + "px"); set("left", x + "px"); set("bottom", "auto"); set("right", "auto"); set("maxWidth", "none"); set("maxHeight", "none");
   }
   /** What the extension is doing on the network right now: every request in flight and how many may run at once. */
   function paintReqs() {
@@ -206,10 +234,11 @@
   }
   setInterval(() => { if (dock && (att ? att.open : conOpenState)) paintReqs(); }, 500);
   const dockApi = {
-    attach(el) { att = { el, dir: "left", open: false }; ensureConsole(); if (!dock) return; dock.lgBox.hidden = false; dock.box.classList.add("attached"); setInterval(placeDrawer, 250); addEventListener("resize", placeDrawer); placeDrawer(); },
+    attach(el) { att = { el, dir: "left", open: false, place: placePref }; el.__mscMove = placeDrawer; ensureConsole(); if (!dock) return; dock.lgBox.hidden = false; dock.box.classList.add("attached"); try { new ResizeObserver(placeDrawer).observe(el); } catch { /* old browser */ } setInterval(placeDrawer, 1000); addEventListener("resize", placeDrawer); placeDrawer(); },
     toggle() { openConsole(!(att?.open)); },
     setOpen(on) { openConsole(!!on); },
     isOpen: () => !!att?.open,
+    refresh: () => placeDrawer(),
     errors: () => LOGS.filter((e) => e.level === "error").length,
     pausedNow: () => !!ctl.paused,
   };

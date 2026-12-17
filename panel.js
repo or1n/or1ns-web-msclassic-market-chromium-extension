@@ -16,13 +16,18 @@
   // ---- panel (Shadow DOM) ----
   const STYLE = `
     :host { all: initial; }
+    /* slim scrollbars in the panel's own colours, for every scrolling part (the colour scheme follows the theme, so nothing is light on a dark theme) */
+    * { scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+    *::-webkit-scrollbar { width:10px; height:10px; } *::-webkit-scrollbar-track { background:transparent; }
+    *::-webkit-scrollbar-thumb { background:var(--line); border:2px solid transparent; background-clip:content-box; border-radius:6px; } *::-webkit-scrollbar-thumb:hover { background:var(--muted); background-clip:content-box; }
+    *::-webkit-scrollbar-corner { background:transparent; }
     /* Same tokens as the web apps (web-apps/shared/design/tokens.css): square corners, gold accent, 4px grid. */
-    .panel { --bg:#151718; --bg2:#1b1e20; --panel:#202325; --panel2:#272b2e; --line:#3a4048; --fg:#e6e3de; --muted:#9aa2ae; --accent:#f0952e; --accent-fg:#1a1206; --link:#87b1d7; --ok:#96c79c; --warn:#c7b073; --bad:#db9393;
+    .panel { color-scheme:dark; --bg:#151718; --bg2:#1b1e20; --panel:#202325; --panel2:#272b2e; --line:#3a4048; --fg:#e6e3de; --muted:#9aa2ae; --accent:#f0952e; --accent-fg:#1a1206; --link:#87b1d7; --ok:#96c79c; --warn:#c7b073; --bad:#db9393;
       position:fixed; right:12px; bottom:12px; z-index:2147483647; width:min(420px, calc(100vw - 24px)); max-height:86vh; display:flex; flex-direction:row;
       background:var(--bg); color:var(--fg); border:1px solid var(--line); box-shadow:0 8px 24px rgba(0,0,0,.45);
       font:13px/1.4 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif; zoom:var(--scale,1); }
-    @media (prefers-color-scheme: light) { .panel.auto { --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); } }
-    .panel.light { --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); }
+    @media (prefers-color-scheme: light) { .panel.auto { color-scheme:light; --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); } }
+    .panel.light { color-scheme:light; --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 4px 12px rgba(0,0,0,.18); }
     .main { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
     /* the rail: the console's flyout button and the reading controls, on the side the console opens to (the side with room) */
     .rail { order:-1; width:30px; flex:none; display:flex; flex-direction:column; align-items:center; gap:6px; padding:6px 3px; background:var(--bg2); border-right:1px solid var(--line); }
@@ -33,11 +38,13 @@
     .panel[data-dir=left][data-open=false] .tog::before, .panel[data-dir=right][data-open=true] .tog::before { content:"‹"; }
     .panel[data-dir=left][data-open=true] .tog::before, .panel[data-dir=right][data-open=false] .tog::before { content:"›"; }
     .rail .badge { min-width:18px; padding:0 3px; text-align:center; font-size:10px; font-weight:700; background:var(--bad,#c44); color:#fff; border-radius:9px; } .rail .badge[hidden] { display:none; }
-    /* minimised: one small round icon */
+    .panel[data-place=top][data-open=true] .tog::before { content:"˅"; } .panel[data-place=bottom][data-open=true] .tog::before { content:"˄"; }
+    .panel[data-place=top][data-open=false] .tog::before { content:"˄"; } .panel[data-place=bottom][data-open=false] .tog::before { content:"˅"; }
+    /* minimised: one small square button in the same colours and font, movable like the panel */
     .mini-icon { display:none; }
-    .panel.mini { width:auto; max-height:none; border-radius:50%; background:var(--accent); border-color:var(--accent); }
+    .panel.mini { width:auto; max-height:none; background:var(--accent); border-color:var(--accent); zoom:1; }
     .panel.mini .main, .panel.mini .rail { display:none; }
-    .panel.mini .mini-icon { display:grid; place-items:center; width:36px; height:36px; padding:0; border:0; border-radius:50%; background:var(--accent); color:var(--accent-fg); font:800 15px system-ui; cursor:pointer; }
+    .panel.mini .mini-icon { display:grid; place-items:center; width:36px; height:36px; min-height:0; padding:0; border:0; border-radius:0; background:var(--accent); color:var(--accent-fg); font:800 15px/1 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; cursor:grab; touch-action:none; }
     .panel.mini .mini-icon:focus-visible { outline:2px solid var(--fg); outline-offset:2px; }
     header { display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--bg2); border-bottom:1px solid var(--line); }
     .brand { flex:1; min-width:0; }
@@ -47,8 +54,8 @@
     .trash { background:transparent; border:1px solid var(--line); color:var(--fg); border-radius:6px; cursor:pointer; padding:2px 7px; } .trash:hover:not(:disabled) { border-color:#c44; color:#e66; } .trash:disabled { opacity:.35; cursor:default; }
     .slotsrow { margin:4px 0; padding:6px 8px; border:1px solid var(--accent); border-radius:8px; background:color-mix(in srgb, var(--accent) 10%, transparent); } .slotsfield select { font-weight:700; }
     .body { overflow:auto; display:flex; flex-direction:column; min-height:0; flex:1; }
-    .tabs { display:flex; gap:0; background:var(--bg2); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:1; }
-    .tabs button { flex:1; background:none; border:0; border-bottom:2px solid transparent; color:var(--muted); padding:8px 6px; font-weight:600; min-height:0; }
+    .tabs { display:flex; gap:0; overflow-x:auto; scrollbar-width:none; background:var(--bg2); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:1; }
+    .tabs button { flex:1 0 auto; background:none; border:0; border-bottom:2px solid transparent; color:var(--muted); padding:8px 6px; font-weight:600; min-height:0; }
     .tabs button:hover { color:var(--fg); border-color:var(--line); }
     .tabs button[aria-selected=true] { color:var(--accent); border-bottom-color:var(--accent); }
     .panes { padding:8px 10px; display:grid; gap:8px; }
@@ -105,8 +112,9 @@
     .srow select { flex:1; min-width:0; } .srow input { width:4em; }
     #toolsBox summary { cursor:pointer; color:var(--muted); font-size:12px; } #toolsBox[open] summary { margin-bottom:6px; }
     .big { font-size:15px; font-weight:700; padding:4px 0; }
+    #topbar { padding:6px 10px; background:var(--bg2); border-bottom:1px solid var(--line); display:grid; gap:4px; } #topbar:has(.status:empty):has(progress.hidden) { display:none; }
     #foot { border-top:1px solid var(--line); background:var(--bg2); padding:6px 10px; }
-    .status { min-height:1.4em; font-size:12px; color:var(--muted); white-space:pre-wrap; }
+    .status { min-height:0; font-size:12px; color:var(--muted); white-space:pre-wrap; }
     .status.ok { color:var(--ok); } .status.warn { color:var(--warn); } .status.bad { color:var(--bad); }
     progress { width:100%; height:6px; accent-color:var(--accent); }
     .hidden, [hidden] { display:none !important; }
@@ -147,11 +155,12 @@
           </select>
           <button id="min" title="Minimise" aria-label="Minimise panel">–</button>
         </header>
+        <div id="topbar"><progress id="prog" value="0" max="1" class="hidden"></progress><div class="status" id="status" role="status" aria-live="polite"></div></div>
         <div class="body" id="body">
           <nav class="tabs" id="tabs" role="tablist" aria-label="Sections"></nav>
           <div class="panes">
 
-            <section class="pane" data-pane="items" role="tabpanel">
+            <section class="pane" data-pane="lists" role="tabpanel">
               <div class="card">
                 <h2>Lists <span class="meta">saved filters: show them, scan them</span></h2>
                 <div class="row">
@@ -161,6 +170,8 @@
                 <div class="list" id="presets" role="list"></div>
                 <div class="row"><button id="presetSave" title="Save the name filter and type chosen below as a new list">+ Save current filter as a list</button></div>
               </div>
+            </section>
+            <section class="pane" data-pane="items" role="tabpanel">
               <div class="card">
                 <h2><span class="step">1</span> Add items</h2>
                 <div class="row">
@@ -223,7 +234,7 @@
                 <label class="field" id="hCrateRow" hidden>Crate<select id="hCrate" aria-label="Crate"><option value="">Every crate</option><option value="dec2">Dec 2 Mystery Fashion Crate</option><option value="blackfriday">Black Friday Mystery Fashion Crate</option><option value="nov18">Nov 18 Mystery Fashion Crate</option><option value="nov4">Nov 4 Mystery Fashion Crate</option><option value="halloween">Halloween Mystery Fashion Crate</option><option value="launch">Launch Mystery Fashion Crate</option><option value="founders">Founder&#39;s Mystery Fashion Crate</option><option value="aurora">Aurora Mystery Fashion Crate</option></select></label>
               </div>
               <div class="card">
-                <h2><span class="step">1</span> Which items <button id="hFromPage" class="mini" title="Copy type, class, level and name from the list open in this tab">Use this page's list</button></h2>
+                <h2>Which items <button id="hFromPage" class="mini" title="Copy type, class, level and name from the list open in this tab">Use this page's list</button></h2>
                 <!-- row 1: class and gender -->
                 <div class="row">
                   <div class="field grow jobs" id="hJobs" role="group" aria-label="Classes"><span>Class (only what that class can wear)</span><div class="chips"><label class="chipbox"><input type="checkbox" data-job="Warrior"> Warrior</label><label class="chipbox"><input type="checkbox" data-job="Mage"> Mage</label><label class="chipbox"><input type="checkbox" data-job="Bowman"> Bowman</label><label class="chipbox"><input type="checkbox" data-job="Thief"> Thief</label><label class="chipbox chipbox--any" title="Gear any class can wear: hats, a work glove, earrings"><input type="checkbox" data-job="Any"> Any class</label></div></div>
@@ -242,14 +253,18 @@
                 </div>
                 <p class="meta" id="hList"></p>
               </div>
+            </section>
+            <section class="pane" data-pane="stats" role="tabpanel">
               <div class="card">
-                <h2><span class="step">2</span> Stats it must have <button type="button" id="hAddStat" class="mini" title="Add another stat">+ Add stat</button>
+                <h2>Stats it must have <button type="button" id="hAddStat" class="mini" title="Add another stat">+ Add stat</button>
                   <select id="hMatch" class="mini" aria-label="How the stats combine"><option value="all">all of these</option><option value="any">any of these</option></select></h2>
                 <div class="row slotsrow"><label class="field grow slotsfield">Upgrade slots <select id="hSlots" aria-label="Upgrade slots left"><option value="">any number</option><option value="clean">clean (all slots free)</option><option value="1">at least 1</option><option value="2">at least 2</option><option value="3">at least 3</option><option value="4">at least 4</option><option value="5">at least 5</option><option value="6">at least 6</option><option value="7">at least 7</option></select></label></div>
                 <div id="hStats"></div>
               </div>
+            </section>
+            <section class="pane" data-pane="scan" role="tabpanel">
               <div class="card">
-                <h2><span class="step">3</span> Scan and sort</h2>
+                <h2>Scan and sort</h2>
                 <div class="row">
                   <label class="field">Listed within <select id="hWin" aria-label="Listed within">
                     <option value="1800">30 min</option><option value="3600" selected>1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option>
@@ -292,8 +307,6 @@
             </div>
             <div class="status" id="alerts-box" role="status"></div>
           </details>
-          <progress id="prog" value="0" max="1" class="hidden"></progress>
-          <div class="status" id="status" role="status" aria-live="polite"></div>
         </footer>
         </div>
         <aside class="rail" aria-label="Console and reading controls">
@@ -302,10 +315,10 @@
           <button id="rs" type="button" title="Stop (what was read is kept)" aria-label="Stop">■</button>
           <span class="badge" id="rerr" hidden title="Errors in the log"></span>
         </aside>
-        <button class="mini-icon" id="expand" type="button" title="Open MSClassic Market" aria-label="Open MSClassic Market">M</button>
+        <button class="mini-icon" id="expand" type="button" title="Open MSClassic Market (drag to move)" aria-label="Open MSClassic Market">M</button>
       </div>`);
     document.documentElement.appendChild(host);
-    try { mscMovable(root.querySelector(".panel"), root.querySelector("header"), "panel"); } catch { /* fixed place */ }
+    try { mscMovable(root.querySelector(".panel"), root.querySelector("header"), "panel", root.querySelector("#expand")); } catch { /* fixed place */ }
     try { MSC.dockApi?.attach(root.querySelector(".panel")); } catch (e) { log("error", `console drawer: ${e.message}`); }
     // The game files are the truth about what an item is. When the game changed on this PC, or the sites showed items the files lack (the hub refuses those),
     // the console says so and offers the extract again (the same offer the web apps make); asked once per situation, again after 6 hours.
@@ -345,7 +358,7 @@
     iconsLeftNow();
     // Sections: only the ones that make sense on this site, so each site shows its own clear set.
     const mode = /meso\.watch$/.test(location.hostname) ? "meso" : /cozy\.markets$/.test(location.hostname) ? "cozy" : "other";
-    const TABS = { cozy: [["items", "Items"], ["hunt", "Hunt"]], meso: [["prices", "Prices"]], other: [] }[mode];   // Tools live in the footer on every site
+    const TABS = { cozy: [["lists", "Lists"], ["items", "Items"], ["hunt", "Hunt"], ["stats", "Stats"], ["scan", "Scan"]], meso: [["prices", "Prices"]], other: [] }[mode];   // Tools live in the footer on every site
     const showTab = (id) => {
       if (!TABS.length) return;
       if (!TABS.some(([k]) => k === id)) id = TABS[0][0];
@@ -379,16 +392,20 @@
       savePrefs();
       status(`Theme: ${prefs.theme === "auto" ? "match browser" : prefs.theme}`);
     });
+    let scaleT = 0;
     $("#scale").addEventListener("change", (e) => {
       prefs.scale = Number(e.target.value);
-      root.querySelector(".panel").style.setProperty("--scale", String(prefs.scale));
-      savePrefs();
+      requestAnimationFrame(() => root.querySelector(".panel").style.setProperty("--scale", String(prefs.scale)));
+      clearTimeout(scaleT); scaleT = setTimeout(savePrefs, 400);
     });
     // the icon and the full panel share the edge that is nearer the screen side, so the icon never jumps to the middle of the page
     const setMini = (on) => {
-      const pn = root.querySelector(".panel"), o = pn.getBoundingClientRect(), keepRight = o.left + o.width / 2 > innerWidth / 2;
+      const pn = root.querySelector(".panel"), o = pn.getBoundingClientRect(), keepRight = o.left + o.width / 2 > innerWidth / 2, z0 = Number(getComputedStyle(pn).zoom) || 1;
       prefs.mini = !!on; pn.classList.toggle("mini", !!on); if (on) MSC.dockApi?.setOpen?.(false);
-      requestAnimationFrame(() => { const n = pn.getBoundingClientRect(), z = Number(getComputedStyle(pn).zoom) || 1; if (pn.style.left && pn.style.left !== "auto") pn.style.left = (keepRight ? o.right - n.width : o.left) / z + "px"; });
+      // placed in the same frame (the square is 36 px wide at zoom 1): no wait, no jump
+      const n = pn.getBoundingClientRect(), z = Number(getComputedStyle(pn).zoom) || 1;
+      if (pn.style.left && pn.style.left !== "auto") pn.style.left = (keepRight ? o.right - n.width : o.left) / z + "px";
+      void z0; MSC.dockApi?.refresh?.();
       savePrefs();
     };
     $("#min").addEventListener("click", () => setMini(true));
