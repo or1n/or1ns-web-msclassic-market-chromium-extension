@@ -66,13 +66,14 @@
   function ensureConsole() { if (!bannerHost && document.documentElement) dockBuild(); }
   const fmtLine = (e) => `${e.t.toLocaleTimeString("en-GB")} ${e.level.toUpperCase().padEnd(5)} ${e.msg}`;
   function openConsole(on) { ensureConsole(); if (!dock) return; conOpenState = !!on; if (att) { att.open = !!on; dock.lgBox.hidden = false; placeDrawer(); } else dock.lgBox.hidden = !on; paintConsole(); }
+  const RANK = { debug: 0, info: 1, ok: 1, warn: 2, error: 3 }; let lvMin = 0;
   function paintConsole() {
     ensureConsole(); if (!dock) return;
-    dock.logBtn.textContent = `Log (${LOGS.length})`; if (att && dock.ttl) dock.ttl.textContent = `Console · ${LOGS.length} lines`;
+    dock.logBtn.textContent = `Log (${LOGS.length})`; if (att && dock.ttl) dock.ttl.textContent = `Console · ${location.hostname} · ${LOGS.length} lines`;
     dock.pz.textContent = ctl.paused ? "Resume" : "Pause";
     if (!conOpenState) return;
     const lg = dock.lg, atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30;
-    put(lg, LOGS.slice(-250).map((e) => h`<div class="${e.level}">${fmtLine(e)}</div>`));
+    put(lg, LOGS.filter((e) => (RANK[e.level] ?? 1) >= lvMin).slice(-250).map((e) => h`<div class="${e.level}">${fmtLine(e)}</div>`));
     if (atEnd) lg.scrollTop = lg.scrollHeight;
     if (dock.st) dock.st.textContent = ctl.stopped ? "stopping" : ctl.paused ? "paused" : "";
   }
@@ -157,7 +158,7 @@
       .chip{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:36px;height:36px;display:none;place-items:center;font:800 15px "Segoe UI Variable","Segoe UI",system-ui,sans-serif;background:var(--accent,#f0952e);color:#1a1206;border:1px solid var(--accent,#f0952e);border-radius:0;cursor:pointer;box-shadow:0 8px 24px #0007}
       .lgbox{display:grid;gap:6px;min-height:0}.lgbox[hidden]{display:none}
       .lg{margin:0;padding:8px;height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--panel);border:1px solid var(--line);font:var(--lf,11.5px)/1.4 ui-monospace,Consolas,monospace}
-      .fs{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.fs input[type=range]{flex:1;min-width:60px;accent-color:var(--accent)}.fs input[type=number]{width:3.4em;background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:1px 4px;font:inherit;text-align:center;appearance:textfield}.fs input[type=number]::-webkit-inner-spin-button{appearance:none}
+      #dlv{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);padding:2px 4px}.fs{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.fs input[type=range]{flex:1;min-width:60px;accent-color:var(--accent)}.fs input[type=number]{width:3.4em;background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:1px 4px;font:inherit;text-align:center;appearance:textfield}.fs input[type=number]::-webkit-inner-spin-button{appearance:none}
       .lg .warn{color:var(--warn)}.lg .error{color:var(--bad)}.lg .ok{color:var(--ok)}.lg .debug{color:var(--muted)}
       .box.attached{border-left-width:1px;border-top-color:var(--st);border-top-width:3px}.box.attached .bar{cursor:default}.box.attached #min,.box.attached #hide,.box.attached #logbtn,.box.attached #acts{display:none}
       .pl{display:none}.box.attached .pl{display:inline-block}.pl[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.box.attached .body{display:flex;flex-direction:column;flex:1}.box.attached .lgbox{display:flex;flex-direction:column;flex:1}.box.attached .lg{height:auto;flex:1;min-height:90px}
@@ -166,7 +167,7 @@
       <div class="body"><div class="msg" id="msg"></div><div class="prog" id="prog" hidden><i id="fill"></i></div><div class="meta" id="meta" hidden><span id="pc"></span><span id="sp"></span><span id="eta"></span></div><div class="acts" id="acts"></div>
       <div class="reqs" id="reqs" hidden></div>
       <div class="acts"><button id="logbtn" aria-expanded="false">Log (0)</button><span id="siteActs" class="acts"></span></div>
-      <div class="lgbox" id="lgbox" hidden><div class="acts"><span id="dst" class="meta"></span><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dcl">Clear</button></div><div class="fs"><span>Text</span><input type="range" id="fsr" min="9" max="24" step="1" aria-label="Console text size"><input type="number" id="fsn" min="9" max="24" step="1" aria-label="Console text size in pixels"><span>px</span></div><pre class="lg" id="lg"></pre></div></div></div>
+      <div class="lgbox" id="lgbox" hidden><div class="acts"><span id="dst" class="meta"></span><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dcl">Clear</button><select id="dlv" aria-label="Show lines of this level and above" title="Show lines of this level and above"><option value="0">All</option><option value="1">Info+</option><option value="2">Warnings+</option><option value="3">Errors</option></select></div><div class="fs"><span>Text</span><input type="range" id="fsr" min="9" max="24" step="1" aria-label="Console text size"><input type="number" id="fsn" min="9" max="24" step="1" aria-label="Console text size in pixels"><span>px</span></div><pre class="lg" id="lg"></pre></div></div></div>
       <button class="chip" id="chip" title="Show the MSClassic card" aria-label="Show the MSClassic card">M</button>`);
     const box = root.getElementById("box"), bar = root.getElementById("bar"), chip = root.getElementById("chip");
     box.style.display = "none"; setTimeout(() => { standaloneOk = !att; showDock(); }, 4500);
@@ -187,6 +188,7 @@
     const setPlace = (p, keep) => { placePref = p; if (att) att.place = p; for (const k of ["top", "side", "bottom"]) root.getElementById("pl-" + k).setAttribute("aria-pressed", String(k === p)); if (!keep) xstore.set(PLK, p); placeDrawer(); };
     for (const k of ["top", "side", "bottom"]) root.getElementById("pl-" + k).addEventListener("click", () => setPlace(k));
     dock.setPlace = setPlace;
+    root.getElementById("dlv").addEventListener("change", (e) => { lvMin = Number(e.target.value) || 0; paintConsole(); });
     dock.logBtn = root.getElementById("logbtn"); dock.lgBox = root.getElementById("lgbox"); dock.lg = root.getElementById("lg"); dock.pz = root.getElementById("dpz"); dock.st = root.getElementById("dst");
     setFont(12, true); xstore.get(FSK).then((v) => { if (v) setFont(v, true); }); xstore.get(PLK).then((p) => setPlace(p === "top" || p === "bottom" ? p : "side", true));
     dock.logBtn.onclick = () => openConsole(!conOpenState);
