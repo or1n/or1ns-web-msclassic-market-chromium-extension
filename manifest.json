@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.40.10",
+  "version": "0.40.11",
   "description": "Scan cozy.markets items (24 h), keep categories and scan times, read meowdb item cards you open, and send everything to the local MSClassic hub. Reloads itself when its files change, and reads ClassicRank's fashion page (how many wear each Cash Shop item).",
   "permissions": [
     "storage",
@@ -38,8 +38,6 @@
         "console.js",
         "fetch.js",
         "passive.js",
-        "panel.js",
-        "jobs.js",
         "banner.js",
         "site-cozy.js"
       ],
@@ -55,8 +53,6 @@
         "console.js",
         "fetch.js",
         "passive.js",
-        "panel.js",
-        "jobs.js",
         "banner.js",
         "site-meowdb.js"
       ],
@@ -72,12 +68,22 @@
         "console.js",
         "fetch.js",
         "passive.js",
-        "panel.js",
-        "jobs.js",
         "banner.js",
         "site-mesowatch.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://cozy.markets/*",
+        "https://meowdb.com/*",
+        "https://meso.watch/*"
+      ],
+      "js": [
+        "panel.js",
+        "jobs.js"
+      ],
+      "run_at": "document_idle"
     },
     {
       "matches": [

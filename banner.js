@@ -3,9 +3,12 @@
   const MSC = globalThis.MSC;
   if (!MSC) return;   // core.js stopped early (a local app page): nothing to do here
   const {
-    NET_KEY, banner, getKey, initPanel, log, runJobFromHash, sendToHub, setKey,
+    NET_KEY, banner, getKey, log, sendToHub, setKey,
     siteFetch, sleep, startPassive,
   } = MSC;
+  // the panel and the job runner load when the page is idle (a second content script), so they are looked up when used
+  const initPanel = (...a) => MSC.initPanel(...a);
+  const runJobFromHash = (...a) => MSC.runJobFromHash(...a);
   // parts that load later (or only on their own site): called through MSC when they run
   const autoCard = () => MSC.autoCard?.();   // only meowdb.js has it
 
@@ -173,7 +176,12 @@
   });
 
   const EXTRA_SITES = new Set(["kerning.gg", "msclassicfashion.com", "www.g2g.com", "www.nexon.com"]);   // read and saved like the main sites, without the market panel
-  const startAll = () => { if (EXTRA_SITES.has(location.hostname)) { startAutoCapture(); return; } startSiteFeatures(); initPanel(); };
+  let waited = 0;
+  const startAll = () => {
+    if (EXTRA_SITES.has(location.hostname)) { startAutoCapture(); return; }
+    if (!(MSC.initPanel && MSC.runJobFromHash) && waited++ < 100) { setTimeout(startAll, 100); return; }   // panel.js and jobs.js come at document_idle
+    startSiteFeatures(); initPanel();
+  };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startAll);
   else setTimeout(startAll, 0);   // after the site file of this page has loaded too
 })();
