@@ -156,7 +156,13 @@
   // Equipment can be gender-locked: tops 1040 / 1041, overalls 1050 / 1051, bottoms 1060 / 1061 are male / female (same rule as the web apps).
   const genderOfId = (gid) => { const p = Math.floor(Number(gid) / 1000); return [1040, 1050, 1060].includes(p) ? "male" : [1041, 1051, 1061].includes(p) ? "female" : null; };
   // Pause / resume / stop for a running job: what was read so far is always kept and saved.
-  const ctl = { paused: false, stopped: false };
+  // pause and stop tell whoever listens (the panel's buttons) when they change: nothing has to ask on a timer
+  const ctlState = { paused: false, stopped: false }, ctlListeners = new Set();
+  const ctl = {
+    get paused() { return ctlState.paused; }, set paused(v) { v = !!v; if (v !== ctlState.paused) { ctlState.paused = v; ctlListeners.forEach((f) => { try { f(); } catch { /* a listener is gone */ } }); } },
+    get stopped() { return ctlState.stopped; }, set stopped(v) { v = !!v; if (v !== ctlState.stopped) { ctlState.stopped = v; ctlListeners.forEach((f) => { try { f(); } catch { /* a listener is gone */ } }); } },
+    onChange(f) { ctlListeners.add(f); },
+  };
 
   // what the other parts use
   Object.defineProperties(MSC, {
