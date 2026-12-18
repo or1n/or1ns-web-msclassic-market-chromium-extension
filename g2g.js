@@ -29,5 +29,14 @@
       if (hash) await hubPost("/api/jobs/" + hash[1], v ? { status: "done", progress: "done", result: { count: 1, ...v } } : { status: "failed", progress: "failed", result: { error: "no price found on the page" } });
     } catch { /* hub off */ }
   };
+  // the panel's "Read now": read what this page shows and send it, once; returns the price or null
+  const readNow = async () => {
+    const v = read(), log = (l, m) => { try { globalThis.MSC?.log?.(l, m); } catch { /* console not up */ } };
+    if (!v) { log("warn", "g2g.com: no meso price on this page (open the Windia offer list)"); return null; }
+    const r = await hubPost("/api/meso-prices", { source: "g2g.com", server: (q.get("q") || "").toLowerCase(), sort: q.get("sort") || "", url: location.origin + location.pathname, ...v });
+    log(r.ok ? "ok" : "warn", r.ok ? `g2g.com: ${v.per_1k} ${v.currency} per 1k mesos saved` : "g2g.com: the hub did not take the price");
+    return r.ok ? v : null;
+  };
+  if (globalThis.MSC) Object.defineProperties(globalThis.MSC, { g2gRead: { get: () => readNow, enumerable: true } });
   setTimeout(tick, 2500);
 })();

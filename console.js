@@ -66,13 +66,18 @@
   ctl.onChange?.(emitChange);
   function openConsole(on) { ensureConsole(); if (!dock) return; conOpenState = !!on; queueMicrotask(emitChange); if (att) { att.open = !!on; dock.lgBox.hidden = false; placeDrawer(); } else dock.lgBox.hidden = !on; paintConsole(); }
   const RANK = { debug: 0, info: 1, ok: 1, warn: 2, error: 3 }; let lvMin = 0;
+  // what this site gathers decides which lines the console leads with (SITE_LAYOUT in core.js): the reader's own lines, errors always
+  const SITE = MSC.siteLayout || { label: location.hostname, gathers: "", logRe: /./, logOnly: false };
+  let siteOnly = !!SITE.logOnly;
+  const shownLogs = () => LOGS.filter((e) => (RANK[e.level] ?? 1) >= lvMin && (!siteOnly || e.level === "error" || SITE.logRe.test(e.msg)));
   function paintConsole() {
     ensureConsole(); if (!dock) return;
-    dock.logBtn.textContent = `Log (${LOGS.length})`; if (att && dock.ttl) dock.ttl.textContent = `Console · ${location.hostname} · ${LOGS.length} lines`;
+    dock.logBtn.textContent = `Log (${LOGS.length})`; if (dock.ttl) dock.ttl.textContent = att ? `Console · ${SITE.label} · ${shownLogs().length} lines · ${SITE.gathers}` : `MSClassic · ${SITE.label}`;
+    if (dock.site) { dock.site.textContent = siteOnly ? `${SITE.label} only` : "All lines"; dock.site.title = siteOnly ? "Showing only the lines of this site's reader: click for every line" : `Showing every line: click for only the lines of ${SITE.label} (${SITE.gathers})`; dock.site.hidden = !SITE.logRe || SITE.logRe.source === "."; }
     dock.pz.textContent = ctl.paused ? "Resume" : "Pause";
     if (!conOpenState) return;
     const lg = dock.lg, atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30;
-    put(lg, LOGS.filter((e) => (RANK[e.level] ?? 1) >= lvMin).slice(-250).map((e) => h`<div class="${e.level}">${fmtLine(e)}</div>`));
+    put(lg, shownLogs().slice(-250).map((e) => h`<div class="${e.level}">${fmtLine(e)}</div>`));
     if (atEnd) lg.scrollTop = lg.scrollHeight;
     if (dock.st) dock.st.textContent = ctl.stopped ? "stopping" : ctl.paused ? "paused" : "";
   }
@@ -166,7 +171,7 @@
       <div class="body"><div class="msg" id="msg"></div><div class="prog" id="prog" hidden><i id="fill"></i></div><div class="meta" id="meta" hidden><span id="pc"></span><span id="sp"></span><span id="eta"></span></div><div class="acts" id="acts"></div>
       <div class="reqs" id="reqs" hidden></div>
       <div class="acts"><button id="logbtn" aria-expanded="false">Log (0)</button><span id="siteActs" class="acts"></span></div>
-      <div class="lgbox" id="lgbox" hidden><div class="acts"><span id="dst" class="meta"></span><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dcl">Clear</button><select id="dlv" aria-label="Show lines of this level and above" title="Show lines of this level and above"><option value="0">All</option><option value="1">Info+</option><option value="2">Warnings+</option><option value="3">Errors</option></select></div><div class="fs"><span>Text</span><input type="range" id="fsr" min="9" max="24" step="1" aria-label="Console text size"><input type="number" id="fsn" min="9" max="24" step="1" aria-label="Console text size in pixels"><span>px</span></div><pre class="lg" id="lg"></pre></div></div></div>
+      <div class="lgbox" id="lgbox" hidden><div class="acts"><span id="dst" class="meta"></span><button id="dpz">Pause</button><button id="dsp">Stop</button><button id="dcp">Copy</button><button id="dsite" title="Only this site's reader lines">All lines</button><button id="dcl">Clear</button><select id="dlv" aria-label="Show lines of this level and above" title="Show lines of this level and above"><option value="0">All</option><option value="1">Info+</option><option value="2">Warnings+</option><option value="3">Errors</option></select></div><div class="fs"><span>Text</span><input type="range" id="fsr" min="9" max="24" step="1" aria-label="Console text size"><input type="number" id="fsn" min="9" max="24" step="1" aria-label="Console text size in pixels"><span>px</span></div><pre class="lg" id="lg"></pre></div></div></div>
       <button class="chip" id="chip" title="Show the MSClassic card" aria-label="Show the MSClassic card">M</button>`);
     const box = root.getElementById("box"), bar = root.getElementById("bar"), chip = root.getElementById("chip");
     box.style.display = "none"; setTimeout(() => { standaloneOk = !att; showDock(); }, 4500);
@@ -188,7 +193,7 @@
     for (const k of ["top", "side", "bottom"]) root.getElementById("pl-" + k).addEventListener("click", () => setPlace(k));
     dock.setPlace = setPlace;
     root.getElementById("dlv").addEventListener("change", (e) => { lvMin = Number(e.target.value) || 0; paintConsole(); });
-    dock.logBtn = root.getElementById("logbtn"); dock.lgBox = root.getElementById("lgbox"); dock.lg = root.getElementById("lg"); dock.pz = root.getElementById("dpz"); dock.st = root.getElementById("dst");
+    dock.logBtn = root.getElementById("logbtn"); dock.lgBox = root.getElementById("lgbox"); dock.lg = root.getElementById("lg"); dock.pz = root.getElementById("dpz"); dock.site = root.getElementById("dsite"); dock.site.onclick = () => { siteOnly = !siteOnly; paintConsole(); }; dock.st = root.getElementById("dst");
     setFont(12, true); xstore.get(FSK).then((v) => { if (v) setFont(v, true); }); xstore.get(PLK).then((p) => setPlace(p === "top" || p === "bottom" ? p : "side", true));
     dock.logBtn.onclick = () => openConsole(!conOpenState);
     // the page actions that used to be on the blue bar: here, in the one dock

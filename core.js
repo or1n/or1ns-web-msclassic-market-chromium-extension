@@ -27,8 +27,6 @@
   const WINDOW_SECONDS = 86400;
   const CATALOG_KEY = "msc.catalog.v2";
   const PREFS_KEY = "msc.prefs.v1";
-  const NET_KEY = "msc.net.v1";
-  const NET_MAX = 800;
   const CATEGORIES = ["Claw", "Gloves", "Cape", "Earring", "Hat", "Overall", "Top", "Bottom", "Shoes", "Stars", "Scrolls", "Pet", "Cash", "Other"];
   const SEED = [
     { id: 85, name: "Earring LUK Scroll: Chaos", category: "Scrolls", favorite: false },
@@ -164,16 +162,40 @@
     onChange(f) { ctlListeners.add(f); },
   };
 
+  // ONE table: what each website gets in the panel and the console. Decided from location.hostname; to support a new site add a row.
+  //  tabs     [id, label] of the panel panes shown there (panes live in panel.js); "site" is the reader-status pane (kind decides its content)
+  //  tools    footer buttons that make sense there (alerts, gaps, card, places)
+  //  logRe    the log lines of that site's reader (the console can show only those); logOnly = that filter is on by default
+  //  hasPanel false: the page keeps only the console dock
+  const SITE_LAYOUT = [
+    { id: "cozy", host: /(^|\.)cozy\.markets$/, label: "cozy.markets", gathers: "listings, stats and price history", use: "Free-market listings for MapleStory Classic items: scan them by category, keep the cheapest and the history.",
+      tabs: [["quick", "Quick scan"], ["lists", "Lists"], ["items", "Items"], ["hunt", "Hunt"], ["stats", "Stats"], ["scan", "Results"]], tools: ["alerts", "gaps", "places"], logRe: /./, logOnly: false, hasPanel: true },
+    { id: "meso", host: /(^|\.)meso\.watch$/, label: "meso.watch", gathers: "prices, sold lists and price history", use: "Price table and sold lists: whatever list you open is saved to the hub as you browse.",
+      tabs: [["prices", "Prices"]], tools: ["alerts", "gaps"], logRe: /./, logOnly: false, hasPanel: true },
+    { id: "meowdb", host: /(^|\.)meowdb\.com$/, label: "meowdb.com", gathers: "item cards, drop rates and long market history", use: "The game database: item cards, drop rates, and the full market history of crate items.",
+      tabs: [["meow", "Item and crates"]], tools: ["card", "gaps"], logRe: /./, logOnly: false, hasPanel: true },
+    { id: "nexon", host: /(^|\.)nexon\.com$/, label: "nexon.com/maplestory", gathers: "Classic World news, crate rates and dyeable lists", use: "Official news: cash shop updates, crate drop rates and dyeable lists, read from the site's public post feed.",
+      tabs: [["site", "News reader"]], tools: [], logRe: /nexon/i, logOnly: true, hasPanel: true, kind: "nexon" },
+    { id: "g2g", host: /(^|\.)g2g\.com$/, label: "g2g.com", gathers: "the real-money price of 1k mesos", use: "Meso sellers: the price of 1000 mesos in EUR and USD, saved so the apps can show meso value in money.",
+      tabs: [["site", "Meso price"]], tools: [], logRe: /g2g|meso price/i, logOnly: true, hasPanel: true, kind: "g2g" },
+    { id: "kerning", host: /(^|\.)kerning\.gg$/, label: "kerning.gg", gathers: "megaphone price medians", use: "Megaphone (Super Megaphone) trade prices: open an item and its 7-day medians are saved next to the free-market price.",
+      tabs: [["site", "Megaphone"]], tools: [], logRe: /kerning|megaphone/i, logOnly: true, hasPanel: true, kind: "kerning" },
+    { id: "classicrank", host: /(^|\.)classicrank\.com$/, label: "classicrank.com", gathers: "how many characters wear each cash item", use: "Worn amounts per Cash Shop item (a worn item can never be traded again), read from the fashion page.",
+      tabs: [["site", "Worn amounts"]], tools: [], logRe: /classicrank|worn/i, logOnly: true, hasPanel: true, kind: "classicrank" },
+    { id: "cdn", host: /(^|\.)cdn\.meowdb\.com$/, label: "cdn.meowdb.com", gathers: "item icons", use: "Item pictures only.", tabs: [], tools: [], logRe: /./, logOnly: false, hasPanel: false },
+  ];
+  const siteLayout = SITE_LAYOUT.find((s) => s.host.test(location.hostname)) || { id: "other", label: location.hostname, gathers: "nothing", use: "", tabs: [], tools: [], logRe: /./, logOnly: false, hasPanel: false };
+
   // what the other parts use
   Object.defineProperties(MSC, {
+    SITE_LAYOUT: { get: () => SITE_LAYOUT, enumerable: true },
+    siteLayout: { get: () => siteLayout, enumerable: true },
     HUB: { get: () => HUB, enumerable: true },
     MAX_PAGES: { get: () => MAX_PAGES, enumerable: true },
     DELAY_MS: { get: () => DELAY_MS, enumerable: true },
     WINDOW_SECONDS: { get: () => WINDOW_SECONDS, enumerable: true },
     CATALOG_KEY: { get: () => CATALOG_KEY, enumerable: true },
     PREFS_KEY: { get: () => PREFS_KEY, enumerable: true },
-    NET_KEY: { get: () => NET_KEY, enumerable: true },
-    NET_MAX: { get: () => NET_MAX, enumerable: true },
     CATEGORIES: { get: () => CATEGORIES, enumerable: true },
     SEED: { get: () => SEED, enumerable: true },
     sleep: { get: () => sleep, enumerable: true },
