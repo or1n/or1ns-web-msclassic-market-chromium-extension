@@ -208,7 +208,7 @@
     }
     root.getElementById("dsp").onclick = () => { ctl.stopped = true; ctl.paused = false; log("warn", "stop requested: what was read so far is kept"); };
     root.getElementById("dpz").onclick = () => { ctl.paused = !ctl.paused; log("warn", ctl.paused ? "paused by you" : "resumed"); };
-    root.getElementById("dcl").onclick = () => { LOGS.length = 0; paintConsole(); };
+    root.getElementById("dcl").onclick = () => { LOGS.length = 0; savedErrors = []; xstore.set(ERRKEY, []); paintConsole(); emitChange(); };   // Clear also forgets the saved errors, so they do not come back after a reload
     root.getElementById("dcp").onclick = () => { navigator.clipboard?.writeText(LOGS.map(fmtLine).join(String.fromCharCode(10))); log("info", "copied the log to the clipboard"); };
     chip.addEventListener("click", () => { dock.hidden = false; chip.style.display = "none"; showDock(); });
     addEventListener("resize", dockClamp); visualViewport?.addEventListener("resize", dockClamp); try { new ResizeObserver(dockClamp).observe(box); } catch { /* old browser */ } setInterval(dockClamp, 2000);
@@ -223,7 +223,8 @@
     // above / below: as wide as the panel; falls back to the side when there is less than 140 px of room there
     if (pl === "top" && r.top - 8 < 140) pl = "side"; if (pl === "bottom" && innerHeight - r.bottom - 8 < 140) pl = "side";
     if (pl === "top" || pl === "bottom") { w = r.width; h = Math.min(320, pl === "top" ? r.top - 8 : innerHeight - r.bottom - 8); x = r.left; y = pl === "top" ? r.top - h : r.bottom; }
-    else { const room = att.dir === "left" ? r.left - 8 : innerWidth - r.right - 8; w = Math.max(220, Math.min(400, room)); h = r.height; y = r.top; x = att.dir === "left" ? r.left - w : r.right; }
+    else { const rl = r.left - 8, rr = innerWidth - r.right - 8; if (att.dir === "left" ? rl < 220 && rr > rl : rr < 220 && rl > rr) att.dir = att.dir === "left" ? "right" : "left";   // the side with no room: use the other one
+      const room = att.dir === "left" ? r.left - 8 : innerWidth - r.right - 8; w = Math.max(220, Math.min(400, room)); h = r.height; y = r.top; x = att.dir === "left" ? r.left - w : r.right; }
     el.dataset.dir = att.dir; el.dataset.place = pl; el.dataset.open = "true";
     const set = (k, v) => { if (b[k] !== v) b[k] = v; };
     set("display", "flex"); set("width", w + "px"); set("height", h + "px"); set("top", y + "px"); set("left", x + "px"); set("bottom", "auto"); set("right", "auto"); set("maxWidth", "none"); set("maxHeight", "none");
