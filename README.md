@@ -30,6 +30,11 @@
 | 99-light | `docs/screenshots/99-light.png` | Light theme |
 
 Dark theme, transparent PNG, one isolated element, rounded corners, tight crop; one light-theme shot per repo.
+![Items tab](docs/screenshots/01-panel.png)
+![Quick scan tab](docs/screenshots/03-quick-scan.png)
+![Lists tab](docs/screenshots/04-lists.png)
+![Hunt tab](docs/screenshots/05-hunt.png)
+
 <!-- screenshot slot: uncomment when the files exist
 ![01-panel.png](docs/screenshots/01-panel.png)
 ![02-console.png](docs/screenshots/02-console.png)
