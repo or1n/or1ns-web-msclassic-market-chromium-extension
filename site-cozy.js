@@ -33,6 +33,8 @@
       pages = Math.min(json.pages || 1, maxPages);
       page++;
     } while (page <= pages);
+    // the listings are the item's CURRENT set (the hub stores one scan per read and treats the newest scan as what is for sale now): always sent whole.
+    // Only events (sold rows, history) are sent as 'newer than the hub's newest'.
     return rows;
   }
 
@@ -40,14 +42,19 @@
   // 7 days with who sold, shop name, channel, room and price. Saved to the hub (one row per sale, never twice), so every item builds a history.
   async function captureHistory(id, onStatus = () => {}) {
     const d = await getJson(`/api/items/${id}`);
-    if (d && d.stats) await sendToHub("/api/market-snapshot", { item_id: id, stats: d.stats, source: location.hostname });
-    const rows = [];
+    const P = MSC.pure;
+    let smark = null, salemark = null;
+    try { smark = (await MSC.marks("cozy.markets", "snapshots")).get(String(id)); salemark = (await MSC.marks("cozy.markets", "sales")).get(String(id)); } catch { /* no marks: read and send everything */ }
+    // the snapshot holds medians (average-type): sent when the hub's newest one is at least an hour old
+    if (d && d.stats && P.avgDue(smark?.ts)) await sendToHub("/api/market-snapshot", { item_id: id, stats: d.stats, source: location.hostname });
+    let rows = [];
     for (let page = 1; page <= 3; page++) {
       onStatus(`${id}: sales page ${page}`);
       const j = await getJson(`/api/items/${id}/sightings?page=${page}&size=100&sort=price&dir=asc&within=604800&show=sold&group=1`);
       for (const r of j.rows || []) if (r.sold) rows.push({ sold_at: new Date(r.at * 1000).toISOString(), price: Number.isFinite(r.unit_price) ? r.unit_price : r.price, qty: r.qty ?? 1, shop: r.shop ?? null, shop_title: r.shop_title ?? null, channel: r.channel ?? null, room: r.fm_room ?? null, map_name: r.map_name ?? r.map ?? null, stats: r.stats || null });
       if (page >= (j.pages || 1)) break;
     }
+    rows = P.rowsSince(rows, salemark, { tsOf: (r) => r.sold_at, sigOf: (r) => P.rowSig(r.sold_at, r.price, r.shop, r.channel, r.room) });   // only sales newer than the hub's newest; the hub drops repeats
     if (rows.length) await sendToHub("/api/sales", { item_id: id, rows });
     return rows.length;
   }
@@ -99,7 +106,7 @@
     const arr = [...out.values()];
     arr.classes = classes;
     // remember where every item sits in the game (category, sub category, class, level) for the hub's item database
-    try { await sendToHub("/api/item-places", { rows: arr.map((r) => ({ id: r.id, cat: r.cat ?? null, sub: r.sub ?? null, job: r.job ?? null, lvl: Number.isFinite(r.lvl) ? r.lvl : null })) }); } catch { /* hub off */ }
+    try { const n = await MSC.need("cozy.markets"); const rowsNeeded = arr.filter((r) => !n.skip("places", r.id)); if (rowsNeeded.length) await sendToHub("/api/item-places", { rows: rowsNeeded.map((r) => ({ id: r.id, cat: r.cat ?? null, sub: r.sub ?? null, job: r.job ?? null, lvl: Number.isFinite(r.lvl) ? r.lvl : null })) }); } catch { /* hub off */ }
     return arr;
   }
 
@@ -109,6 +116,10 @@
     const info = d.info || {};
     return { id, name: d.name, type: info.type ?? null, subtype: info.subtype ?? null, level: info.levelReq ?? null, game_id: info.iconKey ? Number(info.iconKey) : null, base_stats: info.stats || {}, stat_ranges: d.stat_ranges || {}, market: d.stats || null, captured_at: new Date().toISOString() };
   }
+
+  // Market data is never skipped: every selected id is read. The plan only keeps the order the caller gave (the hub's per-item marks decide what is SENT, not what is read).
+  // ds: "prices" | "sales" | "places". force is accepted for old callers.
+  async function cozyPlan(ds, ids) { return { todo: ids, skipped: 0 }; }
 
   // Background reader of the site's public item list JSON (the owner allowed polling it): newest-changed items first, at most one request per 1.2 s,
   // 429 / 503 and Retry-After honoured with backoff, If-None-Match sent when an ETag is known, stops at the first page with nothing newer than the last run,
@@ -122,7 +133,8 @@
     if (!force && (now - st.at < POLL_EVERY_MS || now < (st.backoffUntil || 0))) return st;
     if (st.running && now - st.running < 10 * 60000) return st;   // another cozy tab is already running it
     st.running = now; st.etags = st.etags || {}; await MSC.setKey(POLL_KEY, st);
-    let pages = 0, rows = 0, filed = 0, hits = 0, newest = st.newest || 0, error = null, notModified = false;
+    const pmarks = await MSC.marks("cozy.markets", "prices");   // watermarks: average-type fields go only when the hub's newest is an hour old; nothing is dropped
+    let pages = 0, rows = 0, skipped = 0, filed = 0, hits = 0, newest = st.newest || 0, error = null, notModified = false;
     try {
       for (let page = 1; page <= POLL_MAX_PAGES; page++) {
         const url = `/api/items?page=${page}&size=100&sort=last_at&dir=desc`;
@@ -140,14 +152,14 @@
         const etag = resp.headers.get("etag"); if (etag) { st.etags[url] = etag; const k = Object.keys(st.etags); if (k.length > 100) delete st.etags[k[0]]; }
         const json = await resp.json(); pages++;
         const list = Array.isArray(json.rows) ? json.rows.filter((r) => r && Number.isInteger(r.id) && typeof r.name === "string") : [];
-        const fresh = list.filter((r) => Number.isFinite(r.last_at) && r.last_at > (st.newest || 0));
+        const fresh = list.filter((r) => Number.isFinite(r.last_at) && r.last_at > (st.newest || 0));   // every changed row is filed
         rows += fresh.length;
         for (const r of list) if (Number.isFinite(r.last_at) && r.last_at > newest) newest = r.last_at;
         const groups = new Map();
         for (const r of fresh) { const k = `${r.cat ?? ""}|${r.sub ?? ""}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
         for (const [k, g] of groups) {
           const [category, sub] = k.split("|");
-          const res = await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: new Date().toISOString(), context: { category: category || null, sub: sub || null, url: location.origin + url, complete: false }, points: g.map((r) => MSC.toPoint(r)) });
+          const res = await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: new Date().toISOString(), context: { category: category || null, sub: sub || null, url: location.origin + url, complete: false }, points: g.map((r) => MSC.pure.pointFor(MSC.toPoint(r), pmarks.get(String(r.id))?.ts)) });
           filed += res?.saved || 0;
         }
         if (!fresh.length || page >= (json.pages || 1)) break;   // nothing newer than the last run on this page: the rest is older
@@ -155,8 +167,9 @@
       }
       st.newest = newest;
     } catch (e) { error = String(e.message || e); log("warn", `cozy.markets list read stopped: ${error}`); }
-    const out = { ...st, at: Date.now(), running: 0, ok: !error, error, pages, rows, filed, rateHits: hits, notModified, last: { pages, rows, filed } };
+    const out = { ...st, at: Date.now(), running: 0, ok: !error, error, pages, rows, filed, skipped, rateHits: hits, notModified, last: { pages, rows, filed } };
     await MSC.setKey(POLL_KEY, out);
+    if (filed) MSC.needForget("cozy.markets");   // the hub has new prices: ask again next time
     if (!error) log("ok", `cozy.markets list: ${pages} page(s), ${rows} changed item(s), ${filed} filed${notModified ? " (not modified)" : ""}`);
     return out;
   }
@@ -175,6 +188,7 @@
     findByName: { get: () => findByName, enumerable: true },
     listItems: { get: () => listItems, enumerable: true },
     itemDetail: { get: () => itemDetail, enumerable: true },
+    cozyPlan: { get: () => cozyPlan, enumerable: true },
     cozyPollRun: { get: () => pollRun, enumerable: true },
     cozyPollKey: { get: () => POLL_KEY, enumerable: true },
   });

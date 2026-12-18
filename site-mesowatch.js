@@ -51,12 +51,19 @@
   let listSent = "", listBusy = false;
   async function fileList(world, json) {
     const arr = Array.isArray(json) ? json : biggestRows(json);
-    const nd = await MSC.need("meso.watch");
-    // a list the hub already has fresh (prices newer than the freshness window) is not sent again; the site list is still read for new items
-    const rows = arr.map(listRow).filter((r) => r && r.price > 0 && !nd.skip("prices", gameIdOfRow(r)));
+    // every row on the page is read and sent. Row by row: average-type fields (price, p25, p75, trend, askMedian) only when the hub's newest for the item is at
+    // least an hour old; the live fields (low, high, sold, asks, last sold, shops) always; history days only from the hub's newest day minus the overlap.
+    const P = MSC.pure; let pm = new Map(), hm = new Map();
+    try { pm = await MSC.marks("meso.watch", "prices"); hm = await MSC.marks("meso.watch", "history"); } catch { /* no marks: send all */ }
+    const full = arr.map(listRow).filter((r) => r && r.price > 0);
+    const rows = full.map((r) => {
+      const gid = String(gameIdOfRow(r)), since = P.sinceDay(hm.get(gid)?.ts);
+      const hist = since ? r.history.filter((p) => p.date >= since) : r.history;
+      return P.avgDue(pm.get(gid)?.ts) ? { ...r, history: hist } : { ...r, history: hist, price: null, p25: null, p75: null, trend: null, askMedian: null, noAvg: true };
+    });
     if (!rows.length || listBusy) return null;
-    const sig = world + ":" + rows.length + ":" + rows.map((r) => r.price).reduce((a, b) => (a * 31 + b) % 1000003, 7);
-    if (sig === listSent) return null;   // the same list again (the page reloads it): nothing new
+    const sig = world + ":" + full.length + ":" + full.map((r) => r.price).reduce((a, b) => (a * 31 + b) % 1000003, 7);
+    if (sig === listSent) return null;   // the very same list again (the page reloads it): nothing new
     listBusy = true;
     try {
       let filed = 0, unmatched = 0;
@@ -110,7 +117,7 @@
     log("info", `meso.watch data ${path}: ${arr.length} rows, ${pts.length} readable (fields: ${Object.keys(arr[0] || {}).join(", ").slice(0, 160)})`);
     // an item's sold list (item/<type>_<game id>.json): the sold rows go straight into the hub's sales, once per page per visit
     const sold = /\/item\/([a-z]+_\d+)\.json$/i.exec(path);
-    if (sold && !mesoSeen.has(path)) { mesoSeen.add(path); try { const res = await sendToHub("/api/mesowatch/sold", { id: sold[1], rows: arr.slice(0, 50000) }); if (res && res.added) log("ok", `meso.watch sold list ${sold[1]}: ${res.added} new sales filed`); } catch { /* hub off */ } }
+    if (sold && !mesoSeen.has(path)) { mesoSeen.add(path); let soldMark = null; try { soldMark = (await MSC.marks("meso.watch", "sales")).get(String(Number(/_0*(\d+)$/.exec(sold[1])?.[1]))); } catch { /* none: all rows */ } try { const res = await sendToHub("/api/mesowatch/sold", { id: sold[1], rows: MSC.pure.rowsSince(arr.slice(0, 50000), soldMark, { tsOf: (r) => r && r.time, sigOf: (r) => r && "mw:" + (r.id || [r.time, r.price, r.seller].join("|")) }) }); if (res && res.added) log("ok", `meso.watch sold list ${sold[1]}: ${res.added} new sales filed`); } catch { /* hub off */ } }
     if (!pts.length) return;
     try {
       const res = await sendToHub("/api/price-points", { source: "meso.watch", captured_at: new Date().toISOString(), context: { url: location.href, complete: pts.length >= 200 }, points: pts });

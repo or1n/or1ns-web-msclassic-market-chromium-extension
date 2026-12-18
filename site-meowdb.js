@@ -23,9 +23,11 @@
       const wt = worldText;
       if (/zenith/i.test(wt) && !/windia/i.test(wt)) { if (!quiet) statusBar.log("Account is on Zenith: price history skipped (Windia only)"); return null; }
       const world = /windia/i.test(wt) ? "Windia" : null;
+      // ask only for the days since the hub's newest day for this item (with the overlap); the hub merges overlapping days (a newer read replaces the older); no mark: days=all
+      let days = "all"; try { const m = (await MSC.marks("meowdb.com", "history")).get(String(id)); const d = MSC.pure.daysBack(m?.ts); if (d) days = String(d); } catch { /* full history */ }
       let r = null;
       for (let t = 0; t < 4; t++) {      // slow down and try again when meowdb says "too many requests" or has a hiccup
-        try { r = await siteFetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=all&interval=day&source=split`, { credentials: "include" }); }
+        try { r = await siteFetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=${days}&interval=day&source=split`, { credentials: "include" }); }
         catch { await sleep(300000); continue; }
         const slow = r.status === 429 || r.status === 503 || r.status === 403;
         if (r.ok || (r.status < 500 && !slow)) break;
