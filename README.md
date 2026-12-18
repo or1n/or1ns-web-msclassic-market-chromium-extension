@@ -1,8 +1,42 @@
 # MSClassic Market Export, Chrome extension (or1ns-web-msclassic-market-chromium-extension)
 
+**A Chrome extension that reads public market pages into the local hub**
+
 <!-- shared:begin -->
 > **How this is made.** I'm a software developer (or1n). I build and learn in the open and use AI coding assistants, mainly Claude (Anthropic), to draft, review and explain code. I design, test and decide every change myself. This is stated openly.
 <!-- shared:end -->
+
+<!-- showcase:begin -->
+
+[![Open repo](https://img.shields.io/badge/Open%20repo-or1ns--web--msclassic--market--chromium--extension-2ea043?style=for-the-badge&logo=github)](https://github.com/or1n/or1ns-web-msclassic-market-chromium-extension)
+
+**MSClassic:** Hub (Wiki) (public after history clean-up) · [Sin Builder](https://github.com/or1n/or1ns-web-msclassic-sin-builder) · [Scroll Lab](https://github.com/or1n/or1ns-web-msclassic-scroll-lab) · [Market](https://github.com/or1n/or1ns-web-msclassic-market) · NX Portfolio (public after history clean-up) · [Chrome extension](https://github.com/or1n/or1ns-web-msclassic-market-chromium-extension) · [Tray](https://github.com/or1n/or1ns-web-msclassic-tray)  
+**Personal:** [Planner](https://github.com/or1n/or1ns-web-personal-planner) · Resume Builder (public after history clean-up) · [Invoices](https://github.com/or1n/or1ns-web-personal-invoices) · [Expense Splitter](https://github.com/or1n/or1ns-web-personal-splitter) · [App Inventory](https://github.com/or1n/or1ns-web-personal-app-inventory) · [Tray](https://github.com/or1n/or1ns-web-personal-tray)  
+**Monoframe:** [Monoframe site](https://github.com/or1n/or1ns-web-monoframe)  
+**Shared base:** Shared UI/UX library (public after history clean-up)
+
+**Theme.** The pixel-art MapleStory style, used only by the MapleStory Classic web apps, MWatch and the Chrome extension. It has a pixel loading bar with percent and time left.
+
+### How the extension works
+
+![How the extension works](docs/diagrams/how-it-works.svg)
+
+### Screenshots
+
+| Screenshot (planned) | File | What it shows |
+| --- | --- | --- |
+| 01-panel | `docs/screenshots/01-panel.png` | Side panel |
+| 02-console | `docs/screenshots/02-console.png` | Console and progress |
+| 99-light | `docs/screenshots/99-light.png` | Light theme |
+
+Dark theme, transparent PNG, one isolated element, rounded corners, tight crop; one light-theme shot per repo.
+<!-- screenshot slot: uncomment when the files exist
+![01-panel.png](docs/screenshots/01-panel.png)
+![02-console.png](docs/screenshots/02-console.png)
+![99-light.png](docs/screenshots/99-light.png)
+-->
+
+<!-- showcase:end -->
 
 <!-- credits:begin -->
 ## Thanks and credits
@@ -112,7 +146,7 @@ The tabs are views over shared state (catalogue, selection, prefs) and one reque
 `feedback.js` holds `MSC.uiScale`: the scale (50 to 300 %, any whole percent) is stored once (`msc.scale`), applied as `--scale` on every surface (panel, dock, console drawer, banner; other tabs follow through `storage.onChanged`) and every length is `calc(N * var(--u))` with `--u: calc(1px * var(--scale))`. The drawer placement uses the same scale. The slider is drawn at a fixed pixel size (it does not scale while you drag it), uses pointer capture, reads the value from the track rectangle measured at drag start, previews the value and applies the scale on release (arrow keys, PageUp/PageDown, Home/End, wheel and the number box work; `aria-valuenow`). The panel keeps its top-left corner and is clamped into the window.
 
 ## Feedback module
-`MSC.ui` (`feedback.js`): `progress(job, {done,total,label})` (the dock banner: bar, percent, rate, time left; moving bar plus elapsed time when the total is unknown), `finish`, `forget`, `busy(button, work, {label})` (disabled, spinner, "Saving…", restored), `flash(el)`, `toast(text, {undo})`, `scaleSlider`. Every action button of the panel runs through `busy`; an error status shows a **Retry** that repeats the same step; saves of the catalogue (debounced 600 ms, sent only when something changed, "Saving N items…" then a Saved toast) and prefs flash a confirmation without moving the layout. The pure helpers (`clampScale`, `valueFromPointer`, `keyValue`, `anchorClamp`, `progressInfo`, `progressText`, `fmtDuration`, `backendLabel`, `busyLabel`, `pageWindow`, `needRefresh`) are on `globalThis.MSCUiPure`, tested in `feedback.test.mjs`, and can be copied to the web apps, BWatcher and the tray.
+`MSC.ui` (`feedback.js`): `progress(job, {done,total,label})` (the dock banner: bar, percent, rate, time left; moving bar plus elapsed time when the total is unknown), `finish`, `forget`, `busy(button, work, {label})` (disabled, spinner, "Saving…", restored), `flash(el)`, `toast(text, {undo})`, `scaleSlider`. Every action button of the panel runs through `busy`; an error status shows a **Retry** that repeats the same step; saves of the catalogue (debounced 600 ms, sent only when something changed, "Saving N items…" then a Saved toast) and prefs flash a confirmation without moving the layout. The pure helpers (`clampScale`, `valueFromPointer`, `keyValue`, `anchorClamp`, `progressInfo`, `progressText`, `fmtDuration`, `backendLabel`, `busyLabel`, `pageWindow`, `needRefresh`) are on `globalThis.MSCUiPure`, tested in `feedback.test.mjs`, and can be copied to the web apps, MWatch and the tray.
 
 ## Items tab speed
 Saved rows are drawn first and the hub is refreshed in the background; only the visible tab is drawn; the item list shows 60 rows with "Show more"; a tab not drawn yet shows a "Drawing the list" line first; the hub load yields between pages. Console lines (`perf: ...`) show the tab-ready time after each click, draws over 30 ms and page blocks over 120 ms.
