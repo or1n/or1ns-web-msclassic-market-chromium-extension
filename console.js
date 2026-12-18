@@ -239,7 +239,8 @@
   }
   setInterval(() => { if (!document.hidden && dock && (att ? att.open : conOpenState)) paintReqs(); }, 500);
   const dockApi = {
-    attach(el) { att = { el, dir: "left", open: false, place: placePref }; el.__mscMove = placeDrawer; ensureConsole(); if (!dock) return; dock.lgBox.hidden = false; dock.box.classList.add("attached"); try { new ResizeObserver(placeDrawer).observe(el); } catch { /* old browser */ } setInterval(() => { if (!document.hidden) placeDrawer(); }, 1000); addEventListener("resize", placeDrawer); placeDrawer(); },
+    attach(el) { att = { el, dir: "left", open: false, place: placePref }; el.__mscMove = placeDrawer; ensureConsole(); if (!dock) return; const pr = el.getRootNode(); if (pr instanceof ShadowRoot && bannerHost.parentNode !== pr) pr.append(bannerHost);   // one top-level host: the console lives inside the panel's own shadow root
+      dock.lgBox.hidden = false; dock.box.classList.add("attached"); try { new ResizeObserver(placeDrawer).observe(el); } catch { /* old browser */ } setInterval(() => { if (!document.hidden) placeDrawer(); }, 1000); addEventListener("resize", placeDrawer); placeDrawer(); },
     onChange(f) { changeFns.add(f); },
     toggle() { openConsole(!(att?.open)); },
     setOpen(on) { openConsole(!!on); },
