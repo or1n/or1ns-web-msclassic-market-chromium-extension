@@ -162,6 +162,7 @@
           <button id="min" title="Minimise" aria-label="Minimise panel">–</button>
         </header>
         <div id="topbar"><progress id="prog" value="0" max="1" class="hidden"></progress><div class="status" id="status" role="status" aria-live="polite"></div></div>
+        <div class="meta" id="readerBox" role="status" hidden></div>
         <div class="meta caption" id="caption"></div>
         <div class="body" id="body">
           <nav class="tabs" id="tabs" role="tablist" aria-label="Sections"></nav>
@@ -1171,6 +1172,20 @@
       $("#siteRefresh").addEventListener("click", drawSite);
       $("#siteNow").addEventListener("click", async () => { $("#siteNow").disabled = true; status(`${LAY.label}: reading…`); try { const msg = await sp.run(); status(msg, /saved|finished/i.test(msg) ? "ok" : "warn"); } catch (e) { status(`Read failed: ${e.message}`, "bad"); } finally { $("#siteNow").disabled = false; drawSite(); } });
       drawSite(); setInterval(() => { if (!document.hidden) drawSite(); }, 15000);
+    }
+
+    // direct readers of this site: when each last ran and what it filed (LAY.readers in core.js; the state is in the extension's storage)
+    if (LAY.readers?.length) {
+      const drawReaders = async () => {
+        const lines = [];
+        for (const rd of LAY.readers) {
+          const st = await getKey(rd.key, null);
+          lines.push(st ? `${rd.label}: last run ${when(st.at)}, ${st.ok === false ? "the hub or the site refused it" : rd.sum(st)}` : `${rd.label}: not run yet`);
+        }
+        put($("#readerBox"), h`${lines.map((l) => h`<div>${l}</div>`)}`);
+        $("#readerBox").hidden = false;
+      };
+      drawReaders(); setInterval(() => { if (!document.hidden) drawReaders(); }, 15000);
     }
 
     render(); showTab(prefs.tab || TABS[0]?.[0]);

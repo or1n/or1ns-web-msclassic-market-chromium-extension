@@ -21,6 +21,10 @@ Part of [or1n's web apps](https://github.com/or1n/or1ns-web-apps) · repo `or1ns
 - Items and Hunt tabs: scan listings, presets, multi-stat hunt, history capture (sales and market snapshots).
 - Reading, not saving pages: every site part reads only the fields the hub needs (prices, sold lists, listings, drop rates, megaphone medians, meso rates, worn counts, nexon.com news and crate posts) and sends them to the matching hub route. Whole pages are never saved. The panel and the console follow the site they run on (SITE_LAYOUT in core.js).
 - Reads meowdb item cards and the site's category lists into the hub.
+- Direct readers (December 2026), each posting declared fields and showing its last run in the panel:
+  - **meso.watch**: the per-world `/data/markets/<World>/list.json` the page itself loads (handed over by `inject.js`; fetched once from the page origin if the page did not load it) goes to `POST /api/mesowatch/list`, in chunks of 1000 items.
+  - **kerning.gg**: the megaphone feed is read row by row (item, scroll level, stat line, side, price, vs recent %, seller, time, world) and posted to `POST /api/megaphone/feed` (max 300 rows per post); the item panel's 7-day medians still go to `POST /api/megaphone`.
+  - **cozy.markets**: the public JSON `/api/items?page=&size=100&sort=last_at&dir=desc` is read from the page origin, politely: one request per 1.2 s, `429`/`503` and `Retry-After` honoured with backoff, `If-None-Match` sent when an ETag is known, stop at the first page with nothing newer than the last run, at most every 30 minutes. Rows go to `POST /api/price-points`.
 
 ## Run
 

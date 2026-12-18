@@ -37,10 +37,54 @@
     else if (j && typeof j === "object" && depth < 4) for (const v of Object.values(j)) { const s = biggestRows(v, depth + 1); if (s.length > best.length) best = s; }
     return best;
   }
+  // The per-world market list (/data/markets/<World>/list.json): the declared fields of every item go to the hub (POST /api/mesowatch/list).
+  // The page's own fetch is handed over by inject.js; if the page did not load it within 8 s, it is fetched once from the page origin.
+  const LIST_KEY = "msc.mesolist.v1", LIST_RE = /\/data\/markets\/([A-Za-z0-9_-]{1,40})\/list\.json$/;
+  const numOrNull = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const textOrNull = (v, n) => (typeof v === "string" ? v.slice(0, n) : null);
+  const listRow = (r) => {
+    if (!r || typeof r !== "object" || typeof r.id !== "string") return null;
+    const hist = Array.isArray(r.history) ? r.history.slice(-14).filter((p) => p && typeof p.date === "string").map((p) => ({ date: p.date.slice(0, 10), median: numOrNull(p.median), low: numOrNull(p.low), high: numOrNull(p.high), sold: numOrNull(p.sold) })) : [];
+    return { id: r.id.slice(0, 40), name: textOrNull(r.name, 200), category: textOrNull(r.category, 60), price: numOrNull(r.price), p25: numOrNull(r.p25), p75: numOrNull(r.p75), low: numOrNull(r.low), high: numOrNull(r.high), trend: numOrNull(r.trend), sold: numOrNull(r.sold), askMedian: numOrNull(r.askMedian), asks: numOrNull(r.asks), sellThrough: numOrNull(r.sellThrough), lastSold: textOrNull(r.lastSold, 40), listingShops: numOrNull(r.listingShops), lowData: r.lowData === true, history: hist };
+  };
+  let listSent = "", listBusy = false;
+  async function fileList(world, json) {
+    const arr = Array.isArray(json) ? json : biggestRows(json);
+    const rows = arr.map(listRow).filter((r) => r && r.price > 0);
+    if (!rows.length || listBusy) return null;
+    const sig = world + ":" + rows.length + ":" + rows.map((r) => r.price).reduce((a, b) => (a * 31 + b) % 1000003, 7);
+    if (sig === listSent) return null;   // the same list again (the page reloads it): nothing new
+    listBusy = true;
+    try {
+      let filed = 0, unmatched = 0;
+      for (let i = 0; i < rows.length; i += 1000) {
+        const res = await sendToHub("/api/mesowatch/list", { world, rows: rows.slice(i, i + 1000) });
+        filed += res?.filed || 0; unmatched += res?.unmatched || 0;
+      }
+      listSent = sig;
+      await MSC.setKey(LIST_KEY, { at: Date.now(), world, rows: rows.length, filed, unmatched, ok: true });
+      log("ok", `meso.watch ${world} list: ${filed} of ${rows.length} items filed${unmatched ? `, ${unmatched} not matched to a hub item` : ""}`);
+      return { filed, unmatched };
+    } catch { await MSC.setKey(LIST_KEY, { at: Date.now(), world, rows: rows.length, ok: false }); return null; }
+    finally { listBusy = false; }
+  }
+  let listSeen = false;
+  setTimeout(async () => {
+    if (listSeen || document.hidden || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
+    const st = await getKey(LIST_KEY, null);
+    if (st && Date.now() - st.at < 30 * 60000) return;   // read less than 30 min ago
+    try {
+      const resp = await fetch("/data/markets/Windia/list.json", { credentials: "same-origin" });
+      if (resp.ok) { listSeen = true; await fileList("Windia", await resp.json()); }
+    } catch { /* site off: the page's own load is used next time */ }
+  }, 8000);
+
   const mesoSeen = new Set();
   window.addEventListener("message", async (e) => {
     if (e.source !== window || !e.data || !e.data.__mscdata || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
     if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
+    const lm = (() => { try { return LIST_RE.exec(new URL(e.data.url).pathname); } catch { return null; } })();
+    if (lm) { listSeen = true; await fileList(lm[1], e.data.json); }
     const readRow = (r) => {
       if (!r || typeof r !== "object") return null;
       const name = pick(r, ["name", "item", "item_name", "itemName", "title"]);
