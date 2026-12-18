@@ -112,6 +112,7 @@
     .srow select { flex:1; min-width:0; } .srow input { width:4em; }
     #toolsBox summary { cursor:pointer; color:var(--muted); font-size:calc(12 * var(--u)); } #toolsBox[open] summary { margin-bottom:calc(6 * var(--u)); }
     .big { font-size:calc(15 * var(--u)); font-weight:700; padding:calc(4 * var(--u)) 0; }
+    .sz { display:inline-flex; align-items:center; gap:calc(4 * var(--u)); color:var(--muted); font-size:calc(11 * var(--u)); } .sz input[type=range] { width:calc(64 * var(--u)); accent-color:var(--accent); } .sz input[type=number] { width:3.4em; min-height:0; padding:1px 2px; }
     #topbar { padding:calc(6 * var(--u)) calc(10 * var(--u)); background:var(--bg2); border-bottom:1px solid var(--line); display:grid; gap:calc(4 * var(--u)); } #topbar:has(.status:empty):has(progress.hidden) { display:none; }
     #foot { border-top:1px solid var(--line); background:var(--bg2); padding:calc(6 * var(--u)) calc(10 * var(--u)); }
     .status { min-height:0; font-size:calc(12 * var(--u)); color:var(--muted); white-space:pre-wrap; }
@@ -150,9 +151,7 @@
         <header>
           <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small> <small id="verCheck" class="meta"></small> <button id="verRefresh" class="mini" type="button" title="Check the hub's version again">Refresh</button> <button id="getIcons" class="mini" type="button" title="Save every missing skill and item icon in the hub now">Get icons</button> <small id="iconsLeft" class="meta"></small></div>
           <button id="theme" title="Theme: match browser, dark or light" aria-label="Change theme">◐</button>
-          <select id="scale" title="Text size" aria-label="Text size">
-            <option value="0.9">A−</option><option value="1">A</option><option value="1.15">A+</option><option value="1.3">A++</option>
-          </select>
+          <span class="sz" title="Panel size"><input type="range" id="scaleR" min="70" max="200" step="5" aria-label="Panel size"><input type="number" id="scaleN" min="70" max="200" step="5" aria-label="Panel size in percent">%</span>
           <button id="min" title="Minimise" aria-label="Minimise panel">–</button>
         </header>
         <div id="topbar"><progress id="prog" value="0" max="1" class="hidden"></progress><div class="status" id="status" role="status" aria-live="polite"></div></div>
@@ -377,7 +376,7 @@
       document.addEventListener("msc-meso-saved", (e) => { for (const n of e.detail.names) seen.add(n); box.textContent = `${seen.size} items saved · last at ${new Date().toLocaleTimeString()}`; status("meso.watch prices saved to the hub.", "ok"); });
       status("meso.watch: open the price table; its data is read and saved automatically.");
     }
-    $("#scale").value = String(prefs.scale);
+    $("#scaleR").value = $("#scaleN").value = String(Math.round(prefs.scale * 100));
 
     const save = async () => {
       await setKey(CATALOG_KEY, catalog);
@@ -393,11 +392,14 @@
       status(`Theme: ${prefs.theme === "auto" ? "match browser" : prefs.theme}`);
     });
     let scaleT = 0;
-    $("#scale").addEventListener("change", (e) => {
-      prefs.scale = Number(e.target.value);
+    const setScale = (v) => {
+      const p = Math.min(200, Math.max(70, Math.round(Number(v) || 100)));
+      $("#scaleR").value = $("#scaleN").value = String(p); prefs.scale = p / 100;
       requestAnimationFrame(() => root.querySelector(".panel").style.setProperty("--scale", String(prefs.scale)));
       clearTimeout(scaleT); scaleT = setTimeout(savePrefs, 400);
-    });
+    };
+    $("#scaleR").addEventListener("input", (e) => setScale(e.target.value)); $("#scaleN").addEventListener("change", (e) => setScale(e.target.value));
+    for (const id of ["#scaleR", "#scaleN"]) $(id).addEventListener("wheel", (e) => { e.preventDefault(); setScale(prefs.scale * 100 + (e.deltaY < 0 ? 5 : -5)); }, { passive: false });
     // the icon and the full panel share the edge that is nearer the screen side, so the icon never jumps to the middle of the page
     const setMini = (on) => {
       const pn = root.querySelector(".panel"), o = pn.getBoundingClientRect(), keepRight = o.left + o.width / 2 > innerWidth / 2, z0 = Number(getComputedStyle(pn).zoom) || 1;
