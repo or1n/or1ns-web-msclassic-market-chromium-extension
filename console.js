@@ -102,7 +102,7 @@
     const frame = () => { raf = 0; if (!drag) return; const [x, y] = inside(nx - drag.dx, ny - drag.dy, drag.w, drag.h); place(x, y); try { el.__mscMove?.(); } catch { /* the follower is gone */ } };
     const bind = (hd, isBtn) => {
       hd.style.touchAction = "none"; if (!isBtn) hd.style.cursor = "grab";
-      hd.addEventListener("pointerdown", (e) => { if (e.button || (!isBtn && e.target.closest("button, select, input, a"))) return; const r = el.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, w: r.width, h: r.height, on: !isBtn, id: e.pointerId }; if (!isBtn) { try { hd.setPointerCapture(e.pointerId); } catch { /* ignore */ } } });
+      hd.addEventListener("pointerdown", (e) => { if (e.button || (!isBtn && e.target.closest("button, select, input, a"))) return; const r = el.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, w: r.width, h: r.height, on: !isBtn, id: e.pointerId }; try { hd.setPointerCapture(e.pointerId); } catch { /* ignore */ } });   // captured at once (also for the button): fast moves cannot leave it
       hd.addEventListener("pointermove", (e) => {
         if (!drag) return;
         if (!drag.on) { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return; drag.on = true; try { hd.setPointerCapture(drag.id); } catch { /* ignore */ } }
