@@ -131,14 +131,22 @@
     // The hub is the shared database: pull items it already knows, so the list is the same everywhere.
     let hubOn = false;
     try {
-      const r = await getHub("/api/items?limit=20000&fields=name,category,favorite,last_scanned,lowest,listings,game_id");
-      hubOn = true;
-      try { const g = (await getHub("/api/prefs?keys=gender")).prefs?.gender?.value; if (g === "male" || g === "female" || g === "any") prefs.gender = g; } catch { /* hub older than this setting */ }
-      for (const h of r.items) {
-        const have = catalog.find((c) => c.id === h.id);
-        if (have) have.game_id = have.game_id ?? h.game_id ?? null;
-        else catalog.push(newItem({ id: h.id, name: h.name, category: h.category, favorite: !!h.favorite, last_scanned: h.last_scanned, lowest: h.lowest, listings: h.listings, game_id: h.game_id }));
-      }
+      const FIELDS = "name,category,favorite,last_scanned,lowest,listings,game_id", byId = new Map(catalog.map((c) => [c.id, c]));
+      // pages of 2000 (the hub's cursor): no single 20000-row answer; each page is merged at once, by id (a Map, not a search per row)
+      let cursor = "", pages = 0;
+      do {
+        const r = await getHub("/api/items?limit=2000&fields=" + FIELDS + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+        if (!pages) {
+          hubOn = true;
+          try { const g = (await getHub("/api/prefs?keys=gender")).prefs?.gender?.value; if (g === "male" || g === "female" || g === "any") prefs.gender = g; } catch { /* hub older than this setting */ }
+        }
+        for (const h of r.items) {
+          const have = byId.get(h.id);
+          if (have) have.game_id = have.game_id ?? h.game_id ?? null;
+          else { const n = newItem({ id: h.id, name: h.name, category: h.category, favorite: !!h.favorite, last_scanned: h.last_scanned, lowest: h.lowest, listings: h.listings, game_id: h.game_id }); catalog.push(n); byId.set(h.id, n); }
+        }
+        cursor = r.next_cursor || ""; pages++;
+      } while (cursor && pages < 40);
       await setKey(CATALOG_KEY, catalog);
     } catch { /* hub off: the local list is used */ }
 
