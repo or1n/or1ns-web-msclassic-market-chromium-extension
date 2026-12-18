@@ -69,7 +69,7 @@
       log(r?.ok ? "ok" : "warn", r?.ok ? `kerning.gg: ${rows.length} megaphone shouts read, ${r.json?.added ?? 0} new` : "kerning.gg: the hub did not take the megaphone feed");
     } catch { /* hub off */ }
   };
-  setInterval(tick, 3000);
-  setInterval(feedTick, 5000);
+  setInterval(() => { if (!document.hidden) tick(); }, 5000);   // was 3 s, and also ran in hidden tabs
+  setInterval(feedTick, 8000);                                  // was 5 s (it already skipped hidden tabs); it posts only when the rows changed
   if (globalThis.MSC) Object.defineProperties(globalThis.MSC, { kerningKey: { get: () => KEY, enumerable: true }, kerningFeedKey: { get: () => FEED_KEY, enumerable: true }, kerningParseRow: { get: () => parseRow, enumerable: true } });
 })();

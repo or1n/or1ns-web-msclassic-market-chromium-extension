@@ -69,3 +69,10 @@ Classes are chips (Warrior, Mage, Bowman, Thief and "Any class" for gear every c
 - Classes (`job`): Warrior, Mage, Bowman, Thief, Any. Mage is the class (Magician is its first job, like Rogue is for Thief); Pirate is not out yet. Items can list several classes (for example "Warrior/Thief").
 - Levels (`lvl`, bracket start): 0, 10, 20, 30, 40, 50 (50 = 50 and up).
 - Crates (`crate`, under Cash): dec2, blackfriday, nov18, nov4, halloween, launch, founders, aurora.
+
+## Background work (kept cheap)
+- Permissions: `storage` and `alarms` (no new host permission). The icon sync waits for a quiet moment by itself; it does not use the `idle` permission.
+- Item icons from cdn.meowdb.com: one run every 10 minutes (alarm `icon-batch`), 40 icons per run, sent to the hub in one request (`POST /api/icons/meowdb-bulk`). A run is skipped, with no request at all, while the browser is in use (chrome.idle, 60 s), while a site tab is reading (a pinned job tab or a request slot taken in the last 30 s), and for the rest of the day after 3 runs in a row that kept nothing. The toolbar button and the panel's "Get icons" skip these checks. One summary line per run goes to the hub log.
+- The build check (auto reload) runs every 2 minutes, not every minute.
+- Page timers: the passive list reader waits for a burst of page changes to end (400 ms on meso.watch, 1.8 s on cozy.markets) and does nothing in a hidden tab; the kerning.gg readers run every 5 s and 8 s and only in a visible tab; the console clamp timers skip hidden tabs.
+- The relay now also allows `GET /api/game/status` and `POST /api/game/extract` (the panel's game card).

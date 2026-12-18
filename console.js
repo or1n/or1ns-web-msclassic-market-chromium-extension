@@ -117,7 +117,7 @@
     el.__mscClamp = () => { clamp(); requestAnimationFrame(clamp); };   // after the panel changes size (minimise, open): back inside the window at once
     bind(handle, false); if (extra) bind(extra, true);
     addEventListener("resize", clampSoon); visualViewport?.addEventListener("resize", clampSoon); try { new ResizeObserver(clampSoon).observe(el); } catch { /* old browser */ }
-    requestAnimationFrame(clamp); setInterval(clampSoon, 4000);   // a safety net: whatever moved it (zoom, a page script, a saved place from a bigger window), it comes back inside
+    requestAnimationFrame(clamp); setInterval(() => { if (!document.hidden) clampSoon(); }, 4000);   // a safety net: whatever moved it (zoom, a page script, a saved place from a bigger window), it comes back inside
   }
   // never bigger than the window: a surface taller or wider than the window scrolls inside instead of hanging off the edge (styles are written only when they change)
   function fitInside(el, m) { const z = Number(getComputedStyle(el).zoom) || 1, w = `${(innerWidth - 2 * m) / z}px`, h = `${(innerHeight - 2 * m) / z}px`; if (el.style.maxWidth !== w) el.style.maxWidth = w; if (el.style.maxHeight !== h) el.style.maxHeight = h; if (!el.style.overflow) el.style.overflow = "auto"; if (el.style.boxSizing !== "border-box") el.style.boxSizing = "border-box"; }
@@ -208,7 +208,7 @@
     root.getElementById("dcl").onclick = () => { LOGS.length = 0; savedErrors = []; xstore.set(ERRKEY, []); paintConsole(); emitChange(); };   // Clear also forgets the saved errors, so they do not come back after a reload
     root.getElementById("dcp").onclick = () => { navigator.clipboard?.writeText(LOGS.map(fmtLine).join(String.fromCharCode(10))); log("info", "copied the log to the clipboard"); };
     chip.addEventListener("click", () => { dock.hidden = false; chip.style.display = "none"; showDock(); });
-    addEventListener("resize", dockClamp); visualViewport?.addEventListener("resize", dockClamp); try { new ResizeObserver(dockClamp).observe(box); } catch { /* old browser */ } setInterval(dockClamp, 2000);
+    addEventListener("resize", dockClamp); visualViewport?.addEventListener("resize", dockClamp); try { new ResizeObserver(dockClamp).observe(box); } catch { /* old browser */ } setInterval(() => { if (!document.hidden) dockClamp(); }, 4000);
   }
   // ---- the console as the panel's drawer: opens beside the panel on the side that has room, as tall as the panel, in the panel's colours
   function placeDrawer() {
