@@ -130,24 +130,23 @@
 
     // The hub is the shared database: pull items it already knows, so the list is the same everywhere.
     let hubOn = false;
+    const FIELDS = "name,category,favorite,last_scanned,lowest,listings,game_id", byId = new Map(catalog.map((c) => [c.id, c]));
+    let restCursor = "";
+    // One page of the hub's items (2000 rows, by its cursor), merged by id (a Map, not a search per row). Returns the cursor of the next page, or "".
+    const loadItemsPage = async (cursor) => {
+      const r = await getHub("/api/items?limit=2000&fields=" + FIELDS + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+      for (const h of r.items) {
+        const have = byId.get(h.id);
+        if (have) have.game_id = have.game_id ?? h.game_id ?? null;
+        else { const n = newItem({ id: h.id, name: h.name, category: h.category, favorite: !!h.favorite, last_scanned: h.last_scanned, lowest: h.lowest, listings: h.listings, game_id: h.game_id }); catalog.push(n); byId.set(h.id, n); }
+      }
+      return r.next_cursor || "";
+    };
     try {
-      const FIELDS = "name,category,favorite,last_scanned,lowest,listings,game_id", byId = new Map(catalog.map((c) => [c.id, c]));
-      // pages of 2000 (the hub's cursor): no single 20000-row answer; each page is merged at once, by id (a Map, not a search per row)
-      let cursor = "", pages = 0;
-      do {
-        const r = await getHub("/api/items?limit=2000&fields=" + FIELDS + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
-        if (!pages) {
-          hubOn = true;
-          try { const g = (await getHub("/api/prefs?keys=gender")).prefs?.gender?.value; if (g === "male" || g === "female" || g === "any") prefs.gender = g; } catch { /* hub older than this setting */ }
-        }
-        for (const h of r.items) {
-          const have = byId.get(h.id);
-          if (have) have.game_id = have.game_id ?? h.game_id ?? null;
-          else { const n = newItem({ id: h.id, name: h.name, category: h.category, favorite: !!h.favorite, last_scanned: h.last_scanned, lowest: h.lowest, listings: h.listings, game_id: h.game_id }); catalog.push(n); byId.set(h.id, n); }
-        }
-        cursor = r.next_cursor || ""; pages++;
-      } while (cursor && pages < 40);
-      await setKey(CATALOG_KEY, catalog);
+      restCursor = await loadItemsPage("");   // only the first page is waited for: the panel draws with it, the rest follows in the background
+      hubOn = true;
+      try { const g = (await getHub("/api/prefs?keys=gender")).prefs?.gender?.value; if (g === "male" || g === "female" || g === "any") prefs.gender = g; } catch { /* hub older than this setting */ }
+      if (!restCursor) await setKey(CATALOG_KEY, catalog);
     } catch { /* hub off: the local list is used */ }
 
     const host = document.createElement("div");
@@ -1033,6 +1032,9 @@
     });
 
     render(); showTab(prefs.tab || TABS[0]?.[0]);
+    if (restCursor) (async () => {
+      try { for (let n = 0; restCursor && n < 40; n++) restCursor = await loadItemsPage(restCursor); await setKey(CATALOG_KEY, catalog); } catch { /* hub went away: what arrived is kept for this visit */ } render();
+    })();
   }
 
   // what the other parts use
