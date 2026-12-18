@@ -19,15 +19,14 @@
     /* slim scrollbars in the panel's own colours, for every scrolling part (the colour scheme follows the theme, so nothing is light on a dark theme) */
     * { scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
     *::-webkit-scrollbar { width:calc(10 * var(--u)); height:calc(10 * var(--u)); } *::-webkit-scrollbar-track { background:transparent; }
-    *::-webkit-scrollbar-thumb { background:var(--line); border:2px solid transparent; background-clip:content-box; border-radius:calc(6 * var(--u)); } *::-webkit-scrollbar-thumb:hover { background:var(--muted); background-clip:content-box; }
+    *::-webkit-scrollbar-thumb { background:var(--line); border:2px solid transparent; background-clip:content-box; border-radius:0; } *::-webkit-scrollbar-thumb:hover { background:var(--muted); background-clip:content-box; }
     *::-webkit-scrollbar-corner { background:transparent; }
     /* Same tokens as the web apps (web-apps/shared/design/tokens.css): square corners, gold accent, calc(4 * var(--u)) grid. */
-    .panel { --u:calc(1px * var(--scale,1)); color-scheme:dark; --bg:#151718; --bg2:#1b1e20; --panel:#202325; --panel2:#272b2e; --line:#3a4048; --fg:#e6e3de; --muted:#9aa2ae; --accent:#f0952e; --accent-fg:#1a1206; --link:#87b1d7; --ok:#96c79c; --warn:#c7b073; --bad:#db9393;
-      position:fixed; right:calc(12 * var(--u)); bottom:calc(12 * var(--u)); z-index:2147483647; width:min(calc(420 * var(--u)), calc(100vw - calc(24 * var(--u)))); max-height:86vh; display:flex; flex-direction:row;
+    .panel { --u:calc(1px * var(--scale,1)); color-scheme:dark; position:fixed; right:calc(12 * var(--u)); bottom:calc(12 * var(--u)); z-index:2147483647; width:min(calc(420 * var(--u)), calc(100vw - calc(24 * var(--u)))); max-height:86vh; display:flex; flex-direction:row;
       background:var(--bg); color:var(--fg); border:1px solid var(--line); box-shadow:0 calc(8 * var(--u)) calc(24 * var(--u)) rgba(0,0,0,.45);
       font:calc(13 * var(--u))/1.4 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif; }
-    @media (prefers-color-scheme: light) { .panel.auto { color-scheme:light; --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 calc(4 * var(--u)) calc(12 * var(--u)) rgba(0,0,0,.18); } }
-    .panel.light { color-scheme:light; --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 calc(4 * var(--u)) calc(12 * var(--u)) rgba(0,0,0,.18); }
+    @media (prefers-color-scheme: light) { .panel.auto { color-scheme:light; box-shadow:0 calc(4 * var(--u)) calc(12 * var(--u)) rgba(0,0,0,.18); } }
+    .panel.light { color-scheme:light; box-shadow:0 calc(4 * var(--u)) calc(12 * var(--u)) rgba(0,0,0,.18); }
     .main { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
     /* the rail: the console's flyout button and the reading controls, on the side the console opens to (the side with room) */
     .rail { order:-1; width:calc(30 * var(--u)); flex:none; display:flex; flex-direction:column; align-items:center; gap:calc(6 * var(--u)); padding:calc(6 * var(--u)) calc(3 * var(--u)); background:var(--bg2); border-right:1px solid var(--line); }
@@ -37,7 +36,7 @@
     .rail .tog { color:var(--accent); font-weight:700; font-size:calc(17 * var(--u)); }
     .panel[data-dir=left][data-open=false] .tog::before, .panel[data-dir=right][data-open=true] .tog::before { content:"‹"; }
     .panel[data-dir=left][data-open=true] .tog::before, .panel[data-dir=right][data-open=false] .tog::before { content:"›"; }
-    .rail .badge { min-width:calc(18 * var(--u)); padding:0 calc(3 * var(--u)); text-align:center; font-size:calc(10 * var(--u)); font-weight:700; background:var(--bad,#c44); color:#fff; border-radius:calc(9 * var(--u)); } .rail .badge[hidden] { display:none; }
+    .rail .badge { min-width:calc(18 * var(--u)); padding:0 calc(3 * var(--u)); text-align:center; font-size:calc(10 * var(--u)); font-weight:700; background:var(--bad,#c44); color:#fff; border-radius:0; } .rail .badge[hidden] { display:none; }
     .panel[data-place=top][data-open=true] .tog::before { content:"˅"; } .panel[data-place=bottom][data-open=true] .tog::before { content:"˄"; }
     .panel[data-place=top][data-open=false] .tog::before { content:"˄"; } .panel[data-place=bottom][data-open=false] .tog::before { content:"˅"; }
     /* minimised: one small square button in the same colours and font, movable like the panel */
@@ -50,9 +49,9 @@
     .brand { flex:1; min-width:0; }
     header h1 { font-size:calc(14 * var(--u)); margin:0; letter-spacing:.02em; }
     header small { display:block; color:var(--muted); font-size:calc(11 * var(--u)); }
-    .chips { display:flex; flex-wrap:wrap; gap:calc(4 * var(--u)); } .chipbox { display:inline-flex; align-items:center; gap:calc(4 * var(--u)); padding:2px calc(8 * var(--u)); border:1px solid var(--line); border-radius:99px; cursor:pointer; background:var(--panel); } .chipbox:has(input:checked) { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); } .chipbox input { accent-color:var(--accent); } .chipbox--any { border-style:dashed; }
-    .trash { background:transparent; border:1px solid var(--line); color:var(--fg); border-radius:calc(6 * var(--u)); cursor:pointer; padding:2px calc(7 * var(--u)); } .trash:hover:not(:disabled) { border-color:#c44; color:#e66; } .trash:disabled { opacity:.35; cursor:default; }
-    .slotsrow { margin:calc(4 * var(--u)) 0; padding:calc(6 * var(--u)) calc(8 * var(--u)); border:1px solid var(--accent); border-radius:calc(8 * var(--u)); background:color-mix(in srgb, var(--accent) 10%, transparent); } .slotsfield select { font-weight:700; }
+    .chips { display:flex; flex-wrap:wrap; gap:calc(4 * var(--u)); } .chipbox { display:inline-flex; align-items:center; gap:calc(4 * var(--u)); padding:2px calc(8 * var(--u)); border:1px solid var(--line); border-radius:0; cursor:pointer; background:var(--panel); } .chipbox:has(input:checked) { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); } .chipbox input { accent-color:var(--accent); } .chipbox--any { border-style:dashed; }
+    .trash { background:transparent; border:1px solid var(--line); color:var(--fg); border-radius:0; cursor:pointer; padding:2px calc(7 * var(--u)); } .trash:hover:not(:disabled) { border-color:#c44; color:#e66; } .trash:disabled { opacity:.35; cursor:default; }
+    .slotsrow { margin:calc(4 * var(--u)) 0; padding:calc(6 * var(--u)) calc(8 * var(--u)); border:1px solid var(--accent); border-radius:0; background:color-mix(in srgb, var(--accent) 10%, transparent); } .slotsfield select { font-weight:700; }
     .body { overflow:auto; display:flex; flex-direction:column; min-height:0; flex:1; }
     .tabs { display:flex; gap:0; overflow-x:auto; scrollbar-width:none; background:var(--bg2); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:1; }
     .tabs button { flex:1 0 auto; background:none; border:0; border-bottom:2px solid transparent; color:var(--muted); padding:calc(8 * var(--u)) calc(6 * var(--u)); font-weight:600; min-height:0; }
@@ -92,7 +91,7 @@
     .stale { color:var(--warn); } .fresh { color:var(--ok); } .never { color:var(--bad); }
     .chip { display:inline-block; font-size:calc(11 * var(--u)); padding:0 calc(6 * var(--u)); background:var(--panel2); border:1px solid var(--line); color:var(--muted); }
     .chip.good { color:var(--ok); border-color:var(--ok); }
-    .seg2 { display:flex; flex-wrap:wrap; gap:calc(4 * var(--u)); } .seg2 button { border:1px solid var(--line); background:transparent; color:var(--fg); border-radius:999px; padding:calc(3 * var(--u)) calc(10 * var(--u)); cursor:pointer; font:inherit; }
+    .seg2 { display:flex; flex-wrap:wrap; gap:calc(4 * var(--u)); } .seg2 button { border:1px solid var(--line); background:transparent; color:var(--fg); border-radius:0; padding:calc(3 * var(--u)) calc(10 * var(--u)); cursor:pointer; font:inherit; }
     .seg2 button.on { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); font-weight:700; }
     .hits { width:100%; border-collapse:collapse; font-size:calc(11.5 * var(--u)); table-layout:auto; }
     .hits th { text-align:left; font-weight:600; color:var(--muted); padding:calc(4 * var(--u)) calc(6 * var(--u)); border-bottom:1px solid var(--line); white-space:nowrap; }
@@ -163,6 +162,7 @@
     const host = document.createElement("div");
     host.id = "msc-panel-host";
     const root = host.attachShadow({ mode: "open" });
+    try { const sheet = new CSSStyleSheet(); sheet.replaceSync((globalThis.MSC_UI?.css || "") + "\n" + (globalThis.MSC_UI_SPRITES?.css || "")); root.adoptedStyleSheets = [sheet]; } catch { /* old Chrome: the inline style below still themes the panel */ }
     put(root, h`<style>${STYLE}</style>
       <div class="panel ${prefs.theme}${prefs.mini ? " mini" : ""}" style="--scale:${MSC.uiScale.get()}" data-dir="left" data-open="false">
         <div class="main">
