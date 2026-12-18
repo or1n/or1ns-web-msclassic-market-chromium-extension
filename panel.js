@@ -23,7 +23,7 @@
     *::-webkit-scrollbar-corner { background:transparent; }
     /* Same tokens as the web apps (web-apps/shared/design/tokens.css): square corners, gold accent, calc(4 * var(--u)) grid. */
     .panel { --u:calc(1px * var(--scale,1)); color-scheme:dark; --bg:#151718; --bg2:#1b1e20; --panel:#202325; --panel2:#272b2e; --line:#3a4048; --fg:#e6e3de; --muted:#9aa2ae; --accent:#f0952e; --accent-fg:#1a1206; --link:#87b1d7; --ok:#96c79c; --warn:#c7b073; --bad:#db9393;
-      position:fixed; right:calc(12 * var(--u)); bottom:calc(12 * var(--u)); z-index:2147483647; width:min(420px, calc(100vw - calc(24 * var(--u)))); max-height:86vh; display:flex; flex-direction:row;
+      position:fixed; right:calc(12 * var(--u)); bottom:calc(12 * var(--u)); z-index:2147483647; width:min(calc(420 * var(--u)), calc(100vw - calc(24 * var(--u)))); max-height:86vh; display:flex; flex-direction:row;
       background:var(--bg); color:var(--fg); border:1px solid var(--line); box-shadow:0 calc(8 * var(--u)) calc(24 * var(--u)) rgba(0,0,0,.45);
       font:calc(13 * var(--u))/1.4 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif; }
     @media (prefers-color-scheme: light) { .panel.auto { color-scheme:light; --bg:#f3e7cf; --bg2:#ead9b8; --panel:#fffaf0; --panel2:#f6ebd3; --line:#d9b98a; --fg:#3b2410; --muted:#7a5d3c; --accent:#e0761f; --accent-fg:#fff; --link:#456d92; --ok:#366341; --warn:#6b592f; --bad:#9e5151; box-shadow:0 calc(4 * var(--u)) calc(12 * var(--u)) rgba(0,0,0,.18); } }
