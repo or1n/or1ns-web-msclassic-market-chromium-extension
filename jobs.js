@@ -51,7 +51,8 @@
         await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: stamp, job_id: job.id, context: { category: params.cat, sub: params.sub ?? null, job: params.job ?? null, crate: params.crate ?? null, url: p.url, complete: true }, points: rows.map((r) => toPoint(r, tag.get(r.id) ?? params.crate)) });
         result = { count: rows.length, category: params.cat, crate: params.crate ?? null, captured_at: stamp };
       } else if (job.kind === "items-scan") {
-        const ids = (p.ids || []).map(Number).filter(Boolean);
+        let ids = (p.ids || []).map(Number).filter(Boolean);
+        // every selected item is scanned (market data is never skipped); only_missing no longer drops anything
         // items asked for by name (e.g. a scroll the hub has never seen): the site's search gives their ids
         for (const nm of (p.names || []).filter(Boolean)) { if (await checkpoint()) break; const id = await findByName(nm.name || nm, nm.cat || "Use"); if (id && !ids.includes(id)) ids.push(id); }
         const windowSec = Number(p.window_seconds) || WINDOW_SECONDS;
@@ -76,7 +77,8 @@
       } else if (job.kind === "cozy-history") {
         // Per item: the all-time market numbers (ever listed, ever sold, medians, volume) and the sales of the last 7 days with their stats.
         // Two at a time, paced by the gate; one item failing never stops the rest.
-        const ids = (p.ids || []).map(Number).filter(Boolean), off = Number(p.offset) || 0;
+        const plan = await MSC.cozyPlan("sales", (p.ids || []).map(Number).filter(Boolean), !!p.force), ids = plan.todo, off = Number(p.offset) || 0;
+        if (plan.skipped) progress(`${plan.skipped} item(s) already fresh in the hub, not read again`);
         let n = off, sales = 0; const failed = [];
         await pool(ids, 2, async (id) => {
           if (await checkpoint()) return;
@@ -118,12 +120,13 @@
       } else if (job.kind === "mesowatch-scan") {
         // Per item from meso.watch: the live listings and the daily history, from the same data files the item page loads. One item at a time, paced.
         if (location.hostname !== "meso.watch") throw new Error("open this job on meso.watch");
-        const gids = (p.game_ids || []).map(Number).filter(Boolean); let n = 0, ok = 0, rows = 0, days = 0; const failed = [];
+        const gids = (p.game_ids || []).map(Number).filter(Boolean); let hmarks = new Map(); try { hmarks = await MSC.marks("meso.watch", "history"); } catch { /* none: full history */ } let n = 0, ok = 0, rows = 0, days = 0; const failed = [];
         for (const g of gids) {
           if (await checkpoint()) break;
           const id = "basil:" + String(g).padStart(8, "0"); let live = null, hist = null;
           try { const r = await siteFetch("/data/live-item/Classic%20World/" + encodeURIComponent(id) + ".json"); if (r.ok) live = await r.json(); } catch { /* none */ }
           if (p.history !== false) { try { const r = await siteFetch("/data/markets/Classic%20World/item/" + id.replace(":", "_") + ".json"); if (r.ok) hist = (await r.json()).history || null; } catch { /* none */ } }
+          if (Array.isArray(hist)) { const since = MSC.pure.sinceDay(hmarks.get(String(g))?.ts); if (since) hist = hist.filter((d) => !d || typeof d.date !== "string" || d.date.slice(0, 10) >= since); }   // only days from the hub's newest minus the overlap
           if (live || hist) { try { const res = await sendToHub("/api/mesowatch/item", { id, rows: live?.rows || null, history: hist }); if (res && res.matched) { ok++; rows += res.listings || 0; days += res.days || 0; } } catch { failed.push(g); } } else failed.push(g);
           progress(`meso.watch ${++n} of ${gids.length}`); await sleep(900);
         }

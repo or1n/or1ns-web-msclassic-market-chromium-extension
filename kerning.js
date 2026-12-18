@@ -58,12 +58,26 @@
       log(r?.ok ? "ok" : "warn", r?.ok ? "kerning.gg: megaphone medians saved" : "kerning.gg: the hub did not take the megaphone read");
     } catch { /* hub off */ }
   };
+  // The hub's newest shout time per world (GET /api/need?marks=1): only shouts at or after it are sent (equal times are kept; the hub drops repeats). No mark for a world: all its rows.
+  let wmarks = { at: 0, map: new Map() };
+  async function worldMarks() {
+    if (Date.now() - wmarks.at < 30000) return wmarks.map;
+    try {
+      const r = await chrome.runtime.sendMessage({ type: "msc-hub", path: "/api/need?site=kerning.gg&marks=1&ds=megaphone", method: "GET" });
+      const map = new Map(); for (const m of r?.json?.marks || []) map.set(String(m[0]), Date.parse(m[1]));
+      wmarks = { at: Date.now(), map };
+    } catch { wmarks = { at: Date.now(), map: new Map() }; }
+    return wmarks.map;
+  }
+  const newerShouts = (rows, map) => rows.filter((r) => { const m = map.get(String(r.world)); const t = Date.parse(r.shouted_at); return !(Number.isFinite(m) && Number.isFinite(t)) || t >= m; });
   const feedTick = async () => {
     if (document.hidden) return;
     const rows = feedRows(); if (!rows.length) return;
     const sig = rows.length + ":" + rows.map((r) => r.price + r.shouted_at).join("|"); if (sig === lastFeed) return; lastFeed = sig;
     try {
-      const r = await relay("/api/megaphone/feed", { rows });
+      const send = newerShouts(rows, await worldMarks());
+      if (!send.length) return;
+      const r = await relay("/api/megaphone/feed", { rows: send });
       feedReads++;
       chrome.storage.local.set({ [FEED_KEY]: { at: Date.now(), ok: !!r?.ok, reads: feedReads, rows: rows.length, added: r?.json?.added ?? null, url: location.pathname + location.search } });
       log(r?.ok ? "ok" : "warn", r?.ok ? `kerning.gg: ${rows.length} megaphone shouts read, ${r.json?.added ?? 0} new` : "kerning.gg: the hub did not take the megaphone feed");
