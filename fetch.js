@@ -146,7 +146,7 @@
   let barTimer = null, jobBanner = false;
   function touchBar() {
     if (jobBanner) return;
-    try { banner(ctl.paused ? "MSClassic: paused" : "MSClassic: reading the site…", { actions: [{ label: ctl.paused ? "Resume" : "Pause", run: () => { ctl.paused = !ctl.paused; touchBar(); } }, { label: "Stop and keep what was read", run: () => { ctl.stopped = true; ctl.paused = false; hideBanner(); } }] }); } catch { /* banner not ready */ }
+    try { banner(ctl.paused ? "MSClassic: paused" : `MSClassic: reading ${location.hostname}: ${(() => { const v = requestsView(); return `${v.sent} request${v.sent === 1 ? "" : "s"} in flight${v.queued ? `, ${v.queued} waiting` : ""}, ${v.perMin} in the last minute`; })()}`, { actions: [{ label: ctl.paused ? "Resume" : "Pause", run: () => { ctl.paused = !ctl.paused; touchBar(); } }, { label: "Stop and keep what was read", run: () => { ctl.stopped = true; ctl.paused = false; hideBanner(); } }] }); } catch { /* banner not ready */ }
     clearTimeout(barTimer);
     barTimer = setTimeout(() => { if (!ctl.paused) { try { hideBanner(); } catch { /* ignore */ } ctl.stopped = false; } }, 4000);
   }
