@@ -47,10 +47,13 @@
     const hist = Array.isArray(r.history) ? r.history.slice(-14).filter((p) => p && typeof p.date === "string").map((p) => ({ date: p.date.slice(0, 10), median: numOrNull(p.median), low: numOrNull(p.low), high: numOrNull(p.high), sold: numOrNull(p.sold) })) : [];
     return { id: r.id.slice(0, 40), name: textOrNull(r.name, 200), category: textOrNull(r.category, 60), price: numOrNull(r.price), p25: numOrNull(r.p25), p75: numOrNull(r.p75), low: numOrNull(r.low), high: numOrNull(r.high), trend: numOrNull(r.trend), sold: numOrNull(r.sold), askMedian: numOrNull(r.askMedian), asks: numOrNull(r.asks), sellThrough: numOrNull(r.sellThrough), lastSold: textOrNull(r.lastSold, 40), listingShops: numOrNull(r.listingShops), lowData: r.lowData === true, history: hist };
   };
+  const gameIdOfRow = (r) => { const m = /^[a-z]{1,12}:0*(\d{1,10})$/i.exec(r.id); return m ? Number(m[1]) : null; };
   let listSent = "", listBusy = false;
   async function fileList(world, json) {
     const arr = Array.isArray(json) ? json : biggestRows(json);
-    const rows = arr.map(listRow).filter((r) => r && r.price > 0);
+    const nd = await MSC.need("meso.watch");
+    // a list the hub already has fresh (prices newer than the freshness window) is not sent again; the site list is still read for new items
+    const rows = arr.map(listRow).filter((r) => r && r.price > 0 && !nd.skip("prices", gameIdOfRow(r)));
     if (!rows.length || listBusy) return null;
     const sig = world + ":" + rows.length + ":" + rows.map((r) => r.price).reduce((a, b) => (a * 31 + b) % 1000003, 7);
     if (sig === listSent) return null;   // the same list again (the page reloads it): nothing new
@@ -61,7 +64,7 @@
         const res = await sendToHub("/api/mesowatch/list", { world, rows: rows.slice(i, i + 1000) });
         filed += res?.filed || 0; unmatched += res?.unmatched || 0;
       }
-      listSent = sig;
+      listSent = sig; MSC.needForget("meso.watch");
       await MSC.setKey(LIST_KEY, { at: Date.now(), world, rows: rows.length, filed, unmatched, ok: true });
       log("ok", `meso.watch ${world} list: ${filed} of ${rows.length} items filed${unmatched ? `, ${unmatched} not matched to a hub item` : ""}`);
       return { filed, unmatched };

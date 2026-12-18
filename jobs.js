@@ -105,7 +105,7 @@
           progress(`details ${++n} of ${ids.length}`);
         });
         try {
-          const missing = new Set((await getHub("/api/icons/missing?limit=2000")).ids);
+          const missing = new Set((await MSC.need("cozy.markets")).list("icons").map((e) => e[0]));   // game-file icons are never fetched
           for (const id of ids.filter((i) => missing.has(i))) {
             try {
               const blob = await (await siteFetch(`/api/icons/${id}.png`, { credentials: "same-origin" })).blob();
@@ -131,7 +131,8 @@
       } else if (job.kind === "card-scan") {
         // The item card (category, type, level, class, game id, icon) of many items from meowdb: the page's own HTML, one at a time, 3 at once.
         if (location.hostname !== "meowdb.com") throw new Error("open this job on meowdb.com");
-        const mids = (p.meowdb_ids || []).map(Number).filter(Boolean);
+        const nd = await MSC.need("meowdb.com");   // cards the hub already has are not read again (p.force = read them anyway)
+        const mids = (p.meowdb_ids || []).map(Number).filter((m) => m && (p.force || !nd.skip("cards", m)));
         let n = 0, saved = 0; const failed = [];
         // Several at once, each start spaced by meowdb's learned gap (the hub's pace, like cozy.markets); a slow-down is tried again later,
         // never counted as failed.

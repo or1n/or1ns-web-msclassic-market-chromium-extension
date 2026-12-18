@@ -23,7 +23,8 @@
     let news; try { news = await getJson("/news"); } catch (e) { log("warn", "nexon news list: " + e.message); return st; }
     const mscw = news.filter((n) => n && n.isMSCW && Number.isInteger(n.id)).sort((a, b) => String(b.liveDate).localeCompare(String(a.liveDate)));
     const newestSales = new Set(mscw.filter((n) => n.category === "sale").slice(0, 3).map((n) => n.id));
-    const todo = mscw.filter((n) => newestSales.has(n.id) || st.seen["news-" + n.id] !== n.liveDate).slice(0, 40);
+    const nd = await MSC?.need?.("nexon");   // what the hub already saved: posts it has are not read again (the newest sale posts are edited in place, so they always are)
+    const todo = mscw.filter((n) => newestSales.has(n.id) || (st.seen["news-" + n.id] !== n.liveDate && !nd?.skip("posts", ["n", n.id]))).slice(0, 40);
     const links = new Set(); let filed = 0, failed = 0;
     for (const n of todo) {
       try {
@@ -34,7 +35,7 @@
         if (/^(sale|update)$/.test(n.category)) for (const g of linkedPosts(post.body)) if (newestSales.has(n.id) || st.seen["general-post-" + g] == null) links.add(g);
       } catch (e) { failed++; log("warn", `nexon post ${n.id}: ${e.message}`); }
     }
-    for (const g of [...links].slice(0, 14)) {
+    for (const g of [...links].filter((x) => !nd?.skip("posts", ["g", x])).slice(0, 14)) {
       try {
         await sleep(GAP); const post = await getJson("/general-posts/" + g);
         const r = await hubPost("/api/nexon/post", { kind: "general-post", id: g, name: post.name, category: "general posts", live_date: post.liveDate, body: post.body || "" });

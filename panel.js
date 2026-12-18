@@ -161,7 +161,7 @@
           <span class="sz" title="Panel size"><input type="range" id="scaleR" min="70" max="200" step="5" aria-label="Panel size"><input type="number" id="scaleN" min="70" max="200" step="5" aria-label="Panel size in percent">%</span>
           <button id="min" title="Minimise" aria-label="Minimise panel">–</button>
         </header>
-        <div id="topbar"><progress id="prog" value="0" max="1" class="hidden"></progress><div class="status" id="status" role="status" aria-live="polite"></div></div>
+        <div id="topbar"><progress id="prog" value="0" max="1" class="hidden"></progress><div class="status" id="status" role="status" aria-live="polite"></div><div class="meta" id="needLine"></div></div>
         <div class="meta" id="readerBox" role="status" hidden></div>
         <div class="meta caption" id="caption"></div>
         <div class="body" id="body">
@@ -413,6 +413,8 @@
     const siteName = LAY.label + " reader";
     $("#caption").textContent = `${LAY.use}  Gathers: ${LAY.gathers}.`;
     $("#ver").textContent = `v${chrome.runtime.getManifest().version} · ${siteName} · hub ${hubOn ? "on" : "off"}`;
+    // one line per site: what the hub has and what it still needs (GET /api/need, kept until its fresh_until)
+    if (hubOn) { const needSite = location.hostname.replace(/^www\./, "").replace(/^g2g\.com$/, "g2g").replace(/^classicrank\.com$/, "classicrank").replace(/^nexon\.com$/, "nexon"); MSC.need(needSite).then((n) => { const el = $("#needLine"); if (el) el.textContent = n.line(); }); }
     // version check: is the hub's extension newer than the one running here? (Refresh checks again.)
     const checkVersion = async () => { const out = $("#verCheck"); if (!out) return; out.textContent = "checking…"; try { const h = await getHub("/api/extension/build"); const mine = chrome.runtime.getManifest().version; out.textContent = h.version === mine ? `up to date (v${mine})` : `new version v${h.version} is on the hub: reload the extension at chrome://extensions`; out.className = "meta " + (h.version === mine ? "ok" : "warn"); } catch { out.textContent = "could not reach the hub to check"; } };
     $("#verRefresh")?.addEventListener("click", checkVersion); checkVersion();
@@ -737,7 +739,7 @@
     // icons the hub does not have yet are read from the site's own icon address and saved to the hub (the web apps show them)
     async function uploadMissingIcons(ids) {
       try {
-        const missing = new Set((await getHub("/api/icons/missing?limit=3000")).ids);
+        const missing = new Set((await MSC.need("cozy.markets")).list("icons").map((e) => e[0]));
         for (const id of ids.filter((x) => missing.has(x))) {
           try {
             await gate();
@@ -1014,7 +1016,7 @@
           });
           await setKey("msc.detail.v1", seen);
           // icons the hub does not have yet
-          const missing = new Set((await getHub("/api/icons/missing?limit=1000")).ids);
+          const missing = new Set((await MSC.need("cozy.markets")).list("icons").map((e) => e[0]));
           for (const h of hunt.items.filter((x) => missing.has(x.id))) {
             try {
               await gate();

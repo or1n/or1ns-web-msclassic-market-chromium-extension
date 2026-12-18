@@ -50,6 +50,8 @@
     if (/msc-job=/.test(location.hash) || MSC.jobBanner) return;   // a job page: the job does the reading
     await sleep(1800);
     await fullHistory();
+    const mid = Number(/item-db\/(\d+)/.exec(location.pathname)?.[1]);
+    if (mid && (await MSC.need("meowdb.com")).skip("cards", mid)) return;   // the hub has this card already
     try {
       const res = await sendToHub("/api/meowdb/card", { html: "<!doctype html>\n" + document.documentElement.outerHTML, url: location.href });
       banner(`MSClassic: saved item card ${res.name || res.item_id} to the hub.`, { kind: "ok" });
