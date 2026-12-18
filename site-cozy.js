@@ -110,6 +110,58 @@
     return { id, name: d.name, type: info.type ?? null, subtype: info.subtype ?? null, level: info.levelReq ?? null, game_id: info.iconKey ? Number(info.iconKey) : null, base_stats: info.stats || {}, stat_ranges: d.stat_ranges || {}, market: d.stats || null, captured_at: new Date().toISOString() };
   }
 
+  // Background reader of the site's public item list JSON (the owner allowed polling it): newest-changed items first, at most one request per 1.2 s,
+  // 429 / 503 and Retry-After honoured with backoff, If-None-Match sent when an ETag is known, stops at the first page with nothing newer than the last run,
+  // and runs at most every 30 minutes. Rows are filed through /api/price-points (usual price, listed, sold, trend, last seen), grouped by category and sub category.
+  const POLL_KEY = "msc.cozy.poll.v1", POLL_GAP_MS = 1200, POLL_EVERY_MS = 30 * 60000, POLL_MAX_PAGES = 80, POLL_MAX_429 = 3;
+  const pollSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const retryMs = (resp, fallback) => { const v = resp.headers.get("retry-after"); if (!v) return fallback; const s = Number(v); const ms = Number.isFinite(s) ? s * 1000 : Date.parse(v) - Date.now(); return Math.min(Math.max(Number.isFinite(ms) ? ms : fallback, 1000), 300000); };
+  async function pollRun(force = false) {
+    const st = (await MSC.getKey(POLL_KEY, null)) || { at: 0, newest: 0, etags: {} };
+    const now = Date.now();
+    if (!force && (now - st.at < POLL_EVERY_MS || now < (st.backoffUntil || 0))) return st;
+    if (st.running && now - st.running < 10 * 60000) return st;   // another cozy tab is already running it
+    st.running = now; st.etags = st.etags || {}; await MSC.setKey(POLL_KEY, st);
+    let pages = 0, rows = 0, filed = 0, hits = 0, newest = st.newest || 0, error = null, notModified = false;
+    try {
+      for (let page = 1; page <= POLL_MAX_PAGES; page++) {
+        const url = `/api/items?page=${page}&size=100&sort=last_at&dir=desc`;
+        let resp = null, wait = POLL_GAP_MS;
+        for (let tries = 0; tries <= POLL_MAX_429; tries++) {
+          resp = await fetch(url, { credentials: "same-origin", headers: st.etags[url] ? { "If-None-Match": st.etags[url] } : {} });
+          if (resp.status !== 429 && resp.status !== 503) break;
+          hits++; wait = retryMs(resp, Math.min(10000 * 2 ** tries, 300000));
+          log("warn", `cozy.markets list: ${resp.status}, waiting ${Math.round(wait / 1000)} s (Retry-After honoured)`);
+          if (tries === POLL_MAX_429) { st.backoffUntil = Date.now() + Math.max(wait, 15 * 60000); throw new Error(`the site keeps answering ${resp.status}; paused for 15 min`); }
+          await pollSleep(wait);
+        }
+        if (resp.status === 304) { notModified = true; break; }   // nothing changed since the last read of this page
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const etag = resp.headers.get("etag"); if (etag) { st.etags[url] = etag; const k = Object.keys(st.etags); if (k.length > 100) delete st.etags[k[0]]; }
+        const json = await resp.json(); pages++;
+        const list = Array.isArray(json.rows) ? json.rows.filter((r) => r && Number.isInteger(r.id) && typeof r.name === "string") : [];
+        const fresh = list.filter((r) => Number.isFinite(r.last_at) && r.last_at > (st.newest || 0));
+        rows += fresh.length;
+        for (const r of list) if (Number.isFinite(r.last_at) && r.last_at > newest) newest = r.last_at;
+        const groups = new Map();
+        for (const r of fresh) { const k = `${r.cat ?? ""}|${r.sub ?? ""}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+        for (const [k, g] of groups) {
+          const [category, sub] = k.split("|");
+          const res = await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: new Date().toISOString(), context: { category: category || null, sub: sub || null, url: location.origin + url, complete: false }, points: g.map((r) => MSC.toPoint(r)) });
+          filed += res?.saved || 0;
+        }
+        if (!fresh.length || page >= (json.pages || 1)) break;   // nothing newer than the last run on this page: the rest is older
+        await pollSleep(POLL_GAP_MS);
+      }
+      st.newest = newest;
+    } catch (e) { error = String(e.message || e); log("warn", `cozy.markets list read stopped: ${error}`); }
+    const out = { ...st, at: Date.now(), running: 0, ok: !error, error, pages, rows, filed, rateHits: hits, notModified, last: { pages, rows, filed } };
+    await MSC.setKey(POLL_KEY, out);
+    if (!error) log("ok", `cozy.markets list: ${pages} page(s), ${rows} changed item(s), ${filed} filed${notModified ? " (not modified)" : ""}`);
+    return out;
+  }
+  setTimeout(() => { pollRun().catch(() => {}); setInterval(() => { pollRun().catch(() => {}); }, 5 * 60000); }, 30000);
+
   captureListings = ((f) => (id, ...a) => step(`captureListings ${id}`, () => f(id, ...a)))(captureListings);
   captureHistory = ((f) => (id, ...a) => step(`captureHistory ${id}`, () => f(id, ...a)))(captureHistory);
   listItems = ((f) => (params, ...a) => step("listItems", () => f(params, ...a), params))(listItems);
@@ -123,5 +175,7 @@
     findByName: { get: () => findByName, enumerable: true },
     listItems: { get: () => listItems, enumerable: true },
     itemDetail: { get: () => itemDetail, enumerable: true },
+    cozyPollRun: { get: () => pollRun, enumerable: true },
+    cozyPollKey: { get: () => POLL_KEY, enumerable: true },
   });
 })();

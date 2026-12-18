@@ -169,8 +169,10 @@
   //  hasPanel false: the page keeps only the console dock
   const SITE_LAYOUT = [
     { id: "cozy", host: /(^|\.)cozy\.markets$/, label: "cozy.markets", gathers: "listings, stats and price history", use: "Free-market listings for MapleStory Classic items: scan them by category, keep the cheapest and the history.",
+      readers: [{ key: "msc.cozy.poll.v1", label: "Public list reader (30 min)", sum: (s) => `${s.last?.pages ?? 0} page(s), ${s.last?.rows ?? 0} changed, ${s.last?.filed ?? 0} filed${s.error ? ", " + s.error : ""}` }],
       tabs: [["quick", "Quick scan"], ["lists", "Lists"], ["items", "Items"], ["hunt", "Hunt"], ["stats", "Stats"], ["scan", "Results"]], tools: ["alerts", "gaps", "places"], logRe: /./, logOnly: false, hasPanel: true },
     { id: "meso", host: /(^|\.)meso\.watch$/, label: "meso.watch", gathers: "prices, sold lists and price history", use: "Price table and sold lists: whatever list you open is saved to the hub as you browse.",
+      readers: [{ key: "msc.mesolist.v1", label: "World list reader", sum: (s) => `${s.world}: ${s.filed} of ${s.rows} items filed${s.unmatched ? ", " + s.unmatched + " not matched" : ""}` }],
       tabs: [["prices", "Prices"]], tools: ["alerts", "gaps"], logRe: /./, logOnly: false, hasPanel: true },
     { id: "meowdb", host: /(^|\.)meowdb\.com$/, label: "meowdb.com", gathers: "item cards, drop rates and long market history", use: "The game database: item cards, drop rates, and the full market history of crate items.",
       tabs: [["meow", "Item and crates"]], tools: ["card", "gaps"], logRe: /./, logOnly: false, hasPanel: true },
@@ -179,6 +181,7 @@
     { id: "g2g", host: /(^|\.)g2g\.com$/, label: "g2g.com", gathers: "the real-money price of 1k mesos", use: "Meso sellers: the price of 1000 mesos in EUR and USD, saved so the apps can show meso value in money.",
       tabs: [["site", "Meso price"]], tools: [], logRe: /g2g|meso price/i, logOnly: true, hasPanel: true, kind: "g2g" },
     { id: "kerning", host: /(^|\.)kerning\.gg$/, label: "kerning.gg", gathers: "megaphone price medians", use: "Megaphone (Super Megaphone) trade prices: open an item and its 7-day medians are saved next to the free-market price.",
+      readers: [{ key: "msc.kerning.feed.v1", label: "Megaphone feed reader", sum: (s) => `${s.rows} shouts read, ${s.added ?? "?"} new` }],
       tabs: [["site", "Megaphone"]], tools: [], logRe: /kerning|megaphone/i, logOnly: true, hasPanel: true, kind: "kerning" },
     { id: "classicrank", host: /(^|\.)classicrank\.com$/, label: "classicrank.com", gathers: "how many characters wear each cash item", use: "Worn amounts per Cash Shop item (a worn item can never be traded again), read from the fashion page.",
       tabs: [["site", "Worn amounts"]], tools: [], logRe: /classicrank|worn/i, logOnly: true, hasPanel: true, kind: "classicrank" },
