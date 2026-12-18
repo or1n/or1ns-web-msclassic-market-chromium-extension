@@ -76,8 +76,10 @@
     } catch { /* hub off */ }
   }
   function startPassive() {
-    const kick = () => { clearTimeout(passiveTimer); passiveTimer = setTimeout(passiveSave, /meso\.watch$/.test(location.hostname) ? 120 : 1800); };
-    new MutationObserver(kick).observe(document.documentElement, { childList: true, subtree: true });
+    // Throttled: one read per burst of page changes (400 ms on meso.watch, 1.8 s on cozy.markets), none while the tab is hidden; coming back to the tab reads once.
+    const kick = () => { clearTimeout(passiveTimer); if (document.hidden) return; passiveTimer = setTimeout(passiveSave, /meso\.watch$/.test(location.hostname) ? 400 : 1800); };
+    new MutationObserver(kick).observe(document.documentElement, { childList: true, subtree: true });   // the page's own lifetime: it ends with the tab
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) kick(); });
     kick();
   }
 

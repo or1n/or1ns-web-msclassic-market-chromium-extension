@@ -60,7 +60,7 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (msg?.type === "msc-token-state") { send({ ok: !!TOKEN, error: tokenError }); return; }
   if (msg?.type === "msc-ban" && msg.host) { BAN[msg.host] = Math.max(BAN[msg.host] || 0, Number(msg.until) || 0); send({ ok: true }); }
 });
-const CHECK_MINUTES = 1;
+const CHECK_MINUTES = 2;   // was 1: the build check only matters while developing, and each one is a hub request
 
 async function checkBuild() {
   try {
@@ -120,8 +120,8 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 
 // The hub relay forwards only what the content scripts really send: these paths and methods, from this extension, with a size cap.
 const RELAY = {
-  GET: /^\/api\/(alerts|data-gaps|extension\/build|icons\/missing|items|items\/\d+|hunt-stats|prefs|jobs\/[\w-]+|crate-queue|pace|meso-prices|megaphone)(\?[^#]*)?$/,
-  POST: /^\/api\/(catalog|ingest|item-detail|item-places|items\/relink|market-snapshot|meowdb\/api-capture|meowdb\/card|mesowatch\/item|mesowatch\/sold|mesowatch\/list|nexon\/post|price-points|rate-limits|sales|icons\/\d+|jobs\/[\w-]+|crate-queue|ext-log|pace|listing-flags)$/,
+  GET: /^\/api\/(game\/status|alerts|data-gaps|extension\/build|icons\/missing|items|items\/\d+|hunt-stats|prefs|jobs\/[\w-]+|crate-queue|pace|meso-prices|megaphone)(\?[^#]*)?$/,
+  POST: /^\/api\/(game\/extract|catalog|ingest|item-detail|item-places|items\/relink|market-snapshot|meowdb\/api-capture|meowdb\/card|mesowatch\/item|mesowatch\/sold|mesowatch\/list|nexon\/post|price-points|rate-limits|sales|icons\/\d+|jobs\/[\w-]+|crate-queue|ext-log|pace|listing-flags)$/,
   POST_OTHER: /^\/api\/(classicrank\/page|external-ids|meso-prices|megaphone|megaphone\/feed)$/,   // classicrank.js, ids.js, g2g.js, kerning.js
 };
 RELAY.POST = new RegExp(RELAY.POST.source.slice(0, -1) + "|" + RELAY.POST_OTHER.source.slice(1));
@@ -147,37 +147,73 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
 
 // MSClassic's own item icons: meowdb serves the game's files on cdn.meowdb.com but refuses servers, so this worker (a browser)
 // reads every icon the hub does not have yet and hands the bytes to the hub (data/icons/meowdb). MSClassic recoloured items
-// (Warrior Potion is purple there), so these replace the GMS pictures. Runs after start and every 6 hours; each step is logged.
+// (Warrior Potion is purple there), so these replace the GMS pictures. Runs one minute after start and then on the throttled schedule below.
 async function hubLog(level, msg, data) {
   try { await hubFetch(`${HUB}/api/ext-log`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: [{ t: new Date().toISOString(), level, msg, host: "background", step: "icons", data }] }) }); } catch { /* hub off */ }
 }
+// Cheap by design (a day of the old version was 128 runs and 87 hub posts, most of them empty): a run happens only
+//  - every 10 minutes (alarm "icon-batch"), 40 icons at a time (one hub request carries the whole batch),
+//  - while the browser is idle (chrome.idle, 60 s without input) and no site tab is reading (a pinned job tab, or a request slot taken in the last 30 s),
+//  - and not any more for the day after 3 runs in a row that kept nothing (hub error, empty list, or only icons meowdb does not have).
+// A click on the toolbar button or the panel's "Get icons" skips these checks. One summary line per run goes to the hub log.
+const ICON_BATCH = 40, ICON_EVERY_MIN = 10, ICON_MAX_EMPTY = 3, ICON_FORCE_BATCH = 120, ICON_MAX_BYTES = 64 * 1024;
+const today = () => new Date().toDateString();
+async function siteBusy() {
+  const now = Date.now();
+  for (const [host, t] of Object.entries(NEXT)) if (host !== "cdn.meowdb.com" && t > now - 30000) return true;   // a tab took a request slot lately
+  try { if ((await chrome.tabs.query({ pinned: true, url: SITES })).length) return true; } catch { /* no tabs */ }   // a job tab is pinned while it runs
+  return false;
+}
+const browserIdle = () => new Promise((ok) => { try { chrome.idle.queryState(60, (s) => ok(s !== "active")); } catch { ok(true); } });
+const b64 = (b) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
 let iconSyncRunning = false;
-async function syncMeowdbIcons() {
-  if (iconSyncRunning) return; iconSyncRunning = true;
-  // Chrome stops an idle service worker, so each run reads a batch of 150 and the alarm (every minute) starts the next one;
-  // ids meowdb has no icon for are told to the hub so they are not asked again.
-  const t0 = Date.now(); let ok = 0, miss = 0, fail = 0, gap = 120; const missIds = [];
+/** @param {boolean} [force] skip the idle, busy and "stopped for today" checks (a click). @returns {Promise<{ ok: number, miss: number, fail: number, skipped?: string }>} */
+async function syncMeowdbIcons(force = false) {
+  if (iconSyncRunning) return { ok: 0, miss: 0, fail: 0, skipped: "running" };
+  const sync = (await chrome.storage.local.get("iconSync")).iconSync || { empty: 0, stopDay: "" };
+  if (!force) {
+    const why = sync.stopDay === today() ? "stopped for today" : (await siteBusy()) ? "a site is being read" : !(await browserIdle()) ? "browser in use" : "";
+    if (why) return { ok: 0, miss: 0, fail: 0, skipped: why };   // no hub request at all
+  }
+  iconSyncRunning = true;
+  const t0 = Date.now(); let ok = 0, miss = 0, fail = 0, gap = 120, left = 0, note = ""; const missIds = [], icons = [];
   try {
-    const r = await fetch(`${HUB}/api/icons/meowdb-needed`, { cache: "no-store" }); if (!r.ok) return;
-    const J = await r.json(), left = J.ids || [], ids = left.slice(0, 150);
-    if (!left.length) { chrome.alarms.clear("icon-batch"); return; }
-    chrome.alarms.create("icon-batch", { periodInMinutes: 1 });
-    await hubLog("info", `icons: ${left.length} still to read (${J.saved ?? "?"} saved, ${J.missing ?? "?"} not on meowdb); this batch ${ids.length}`);
-    for (const id of ids) {
-      let resp;
-      try { resp = await siteFetch(`https://cdn.meowdb.com/icons/${id}.png?v=2`, { cache: "no-store" }); } catch (e) { fail++; gap = Math.min(5000, gap * 2); await hubLog("warn", `icons: ${id} no answer (${e.message}), gap ${gap} ms`); await new Promise((z) => setTimeout(z, gap)); continue; }
-      if (resp.status === 429 || resp.status === 403 || resp.status === 503) { fail++; gap = Math.min(10000, gap * 2); await hubLog("warn", `icons: cdn said ${resp.status} at ${id}, gap now ${gap} ms`, { retryAfter: resp.headers.get("retry-after") }); await new Promise((z) => setTimeout(z, gap * 4)); continue; }
-      if (!resp.ok) { miss++; missIds.push(id); continue; }
-      const b = new Uint8Array(await resp.arrayBuffer());
-      if (!(b[0] === 0x89 && b[1] === 0x50)) { miss++; missIds.push(id); continue; }   // not a PNG (an error page)
-      let s = ""; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
-      const p = await hubFetch(`${HUB}/api/icons/meowdb/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data_base64: btoa(s) }) }).catch(() => null);
-      if (p?.ok) ok++; else fail++;
-      gap = Math.max(80, Math.round(gap * 0.98));
-      /* the speed is the learned pace (siteFetch) */
+    const r = await fetch(`${HUB}/api/icons/meowdb-needed`, { cache: "no-store" });
+    if (!r.ok) note = `hub said ${r.status}`;
+    else {
+      const J = await r.json(), all = J.ids || []; left = all.length;
+      if (!left) { chrome.alarms.clear("icon-batch"); note = "none left"; }
+      else {
+        chrome.alarms.create("icon-batch", { periodInMinutes: ICON_EVERY_MIN });
+        for (const id of all.slice(0, force ? ICON_FORCE_BATCH : ICON_BATCH)) {
+          let resp;
+          try { resp = await siteFetch(`https://cdn.meowdb.com/icons/${id}.png?v=2`, { cache: "no-store" }); } catch (e) { fail++; note ||= `no answer (${e.message})`; gap = Math.min(5000, gap * 2); await new Promise((z) => setTimeout(z, gap)); continue; }
+          if (resp.status === 429 || resp.status === 403 || resp.status === 503) { fail++; note ||= `cdn said ${resp.status}`; break; }   // the pace learns; the next run (10 min later) tries again
+          if (!resp.ok) { miss++; missIds.push(id); continue; }
+          const b = new Uint8Array(await resp.arrayBuffer());
+          if (!(b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) || b.length > ICON_MAX_BYTES) { miss++; missIds.push(id); continue; }   // an error page, or too big for the hub
+          icons.push({ id, data_base64: b64(b) });
+        }
+        // the hub takes up to 40 icons and the ids meowdb does not have in one request
+        for (let i = 0; i < Math.max(1, Math.ceil(icons.length / 40)); i++) {
+          const chunk = icons.slice(i * 40, i * 40 + 40), body = { icons: chunk, ...(i === 0 && missIds.length ? { miss: missIds } : {}) };
+          if (!chunk.length && !body.miss) break;
+          const p = await hubFetch(`${HUB}/api/icons/meowdb-bulk`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+          const j = p?.ok ? await p.json().catch(() => null) : null;
+          if (j) { ok += j.saved || 0; fail += (j.refused || []).length; } else fail += chunk.length;
+        }
+      }
     }
-  } catch (e) { await hubLog("error", `icons: stopped (${e.message})`, { stack: String(e.stack || "").slice(0, 800) }); }
-  finally { if (missIds.length) await hubFetch(`${HUB}/api/icons/meowdb-miss`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: missIds }) }).catch(() => {}); iconSyncRunning = false; await hubLog("info", `icons: done in ${Math.round((Date.now() - t0) / 1000)} s: ${ok} kept, ${miss} not on meowdb, ${fail} failed`); }
+  } catch (e) { note ||= `stopped (${e.message})`; }
+  finally {
+    iconSyncRunning = false;
+    // 3 runs in a row that kept nothing: no more runs today (a click or tomorrow's first run tries again)
+    sync.empty = ok > 0 ? 0 : sync.empty + 1;
+    if (!force && sync.empty >= ICON_MAX_EMPTY) { sync.stopDay = today(); sync.empty = 0; chrome.alarms.clear("icon-batch"); note += (note ? "; " : "") + "stopped for today"; }
+    await chrome.storage.local.set({ iconSync: sync });
+    await hubLog("info", `icons: ${ok} kept, ${miss} not on meowdb, ${fail} failed, ${Math.max(0, left - ok - miss)} left, ${Math.round((Date.now() - t0) / 1000)} s${note ? ` (${note})` : ""}`);
+  }
+  return { ok, miss, fail };
 }
 // Skill icons (Buff Watch, BWatcher, skill builds) from meowdb.com, kept in the hub so every app and BWatcher can draw them.
 let skillSyncRunning = false;
@@ -198,15 +234,15 @@ async function syncSkillIcons() {
 }
 setTimeout(syncSkillIcons, 8000);
 chrome.alarms.create("icon-sync", { periodInMinutes: 360 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === "icon-sync" || a.name === "icon-batch") syncMeowdbIcons(); if (a.name === "icon-sync") syncSkillIcons(); });
-chrome.runtime.onMessage.addListener((msg, sender) => { if (fromSelf(sender) && msg?.type === "msc-sync-icons") { syncSkillIcons(); syncMeowdbIcons(); } });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === "icon-sync" || a.name === "icon-batch") syncMeowdbIcons(false); if (a.name === "icon-sync") syncSkillIcons(); });
+chrome.runtime.onMessage.addListener((msg, sender) => { if (fromSelf(sender) && msg?.type === "msc-sync-icons") { syncSkillIcons(); syncMeowdbIcons(true); } });
 // One click on the extension's toolbar button fetches every missing picture now (skills first, then items); the badge counts down what is left.
 async function iconsLeft() { try { const [a, b] = await Promise.all([fetch(`${HUB}/api/icons/skills-needed`, { cache: "no-store" }).then((r) => r.json()), fetch(`${HUB}/api/icons/meowdb-needed`, { cache: "no-store" }).then((r) => r.json())]); return (a.items || []).length + (b.ids || []).length; } catch { return null; } }
 async function badge() { const n = await iconsLeft(); chrome.action.setBadgeBackgroundColor({ color: n ? "#2e5fa8" : "#2a8a3a" }); chrome.action.setBadgeText({ text: n == null ? "hub?" : n ? (n > 999 ? Math.round(n / 1000) + "k" : String(n)) : "ok" }); chrome.action.setTitle({ title: n == null ? "MSClassic: the hub is not running" : n ? `MSClassic: click to fetch ${n} missing icons` : "MSClassic: all icons saved" }); return n; }
 let gettingAll = false;
 async function getAllIcons() {
   if (gettingAll) return; gettingAll = true; chrome.action.setBadgeText({ text: "..." }); const tick = setInterval(badge, 4000);
-  try { await syncSkillIcons(); for (let i = 0; i < 200 && (await iconsLeft()); i++) { await syncMeowdbIcons(); } } finally { gettingAll = false; clearInterval(tick); badge(); }
+  try { await syncSkillIcons(); for (let i = 0; i < 200 && (await iconsLeft()); i++) { const r = await syncMeowdbIcons(true); if (!r.ok && !r.miss) break; } } finally { gettingAll = false; clearInterval(tick); badge(); }
 }
 chrome.action.onClicked.addListener(getAllIcons);
 // the panel's "Get icons" button: start it, or ask how many are left
@@ -216,4 +252,4 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (msg?.type === "msc-icons-left") { iconsLeft().then((n) => send({ n, running: gettingAll })); return true; }
 });
 setTimeout(badge, 3000);
-setTimeout(syncMeowdbIcons, 5000);
+setTimeout(() => syncMeowdbIcons(false), 60000);   // gated: idle, no site being read, not stopped for today
