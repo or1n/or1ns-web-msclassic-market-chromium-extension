@@ -83,9 +83,16 @@
     if (listSeen || document.hidden || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
     const st = await getKey(LIST_KEY, null);
     if (st && Date.now() - st.at < 30 * 60000) return;   // read less than 30 min ago
+    // the hub keeps the schedule (/api/source-state): too early there means skip; hub off means the 30 min rule above
+    const call = async (path, method, body) => { try { const r = await MSC.hubCall(path, method, body); const j = r?.json || r?.data || r; return j && typeof j === "object" ? j : null; } catch { return null; } };
+    const ss = await call("/api/source-state?source=meso.watch");
+    if (ss && ss.ok_now === false) return;
     try {
-      const resp = await fetch("/data/markets/Windia/list.json", { credentials: "same-origin" });
+      const inm = ss?.etag, ims = ss?.last_modified;
+      const resp = await fetch("/data/markets/Windia/list.json", { credentials: "same-origin", headers: { ...(inm ? { "If-None-Match": inm } : {}), ...(ims && !inm ? { "If-Modified-Since": ims } : {}) } });
+      const ra = Number(resp.headers.get("retry-after"));
       if (resp.ok) { listSeen = true; await fileList("Windia", await resp.json()); }
+      await call("/api/source-state", "POST", { source: "meso.watch", status: resp.status, etag: resp.headers.get("etag") || undefined, last_modified: resp.headers.get("last-modified") || undefined, changed: resp.ok, retry_after_s: Number.isFinite(ra) && ra > 0 ? ra : undefined });
     } catch { /* site off: the page's own load is used next time */ }
   }, 8000);
 

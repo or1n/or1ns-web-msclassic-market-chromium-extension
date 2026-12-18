@@ -120,12 +120,21 @@
     progress { width:100%; height:calc(6 * var(--u)); accent-color:var(--accent); }
     .hidden, [hidden] { display:none !important; }
     .empty { color:var(--muted); padding:calc(12 * var(--u)); text-align:center; }
+    .item:has(input[type=checkbox]:checked) { background:color-mix(in srgb, var(--accent) 12%, transparent); box-shadow:inset calc(3 * var(--u)) 0 var(--accent); }
+    button:disabled { opacity:.5; cursor:not-allowed; } button[aria-pressed=true], .seg2 button[aria-selected=true] { border-color:var(--accent); color:var(--accent); } .star.on { color:var(--accent); }
+    .tabsub { margin:0 0 calc(2 * var(--u)); }
     @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
+    ${MSC.ui?.css || ""}
   `;
 
   async function initPanel() {
-    let catalog = (await getKey(CATALOG_KEY, null)) || SEED.map(newItem);
+    const cachedCatalog = await getKey(CATALOG_KEY, null);
+    let catalog = cachedCatalog || SEED.map(newItem);
+    await MSC.uiScale.load(null);   // the one shared scale (stored once); the old per-panel value is only the seed below
+    const perfT0 = performance.now();
     const prefs = await getKey(PREFS_KEY, { theme: "auto", scale: 1, sort: "name", filter: "All", favsOnly: false });
+    if (prefs.scale && prefs.scale !== 1 && MSC.uiScale.percent() === 100) MSC.uiScale.set(prefs.scale * 100);   // first run after the update: take the old setting over once
+    delete prefs.scale;
     const selected = new Set();
 
     // The hub is the shared database: pull items it already knows, so the list is the same everywhere.
@@ -142,31 +151,34 @@
       }
       return r.next_cursor || "";
     };
-    try {
+    const hubFirst = async () => { try {
       restCursor = await loadItemsPage("");   // only the first page is waited for: the panel draws with it, the rest follows in the background
       hubOn = true;
       try { const g = (await getHub("/api/prefs?keys=gender")).prefs?.gender?.value; if (g === "male" || g === "female" || g === "any") prefs.gender = g; } catch { /* hub older than this setting */ }
       if (!restCursor) await setKey(CATALOG_KEY, catalog);
-    } catch { /* hub off: the local list is used */ }
+    } catch { /* hub off: the local list is used */ } };
+    // rows saved last time are drawn at once; the hub is asked in the background (only an empty list waits for it)
+    const hubFirstP = cachedCatalog ? hubFirst() : null; if (!cachedCatalog) await hubFirst();
 
     const host = document.createElement("div");
     host.id = "msc-panel-host";
     const root = host.attachShadow({ mode: "open" });
     put(root, h`<style>${STYLE}</style>
-      <div class="panel ${prefs.theme}${prefs.mini ? " mini" : ""}" style="--scale:${prefs.scale}" data-dir="left" data-open="false">
+      <div class="panel ${prefs.theme}${prefs.mini ? " mini" : ""}" style="--scale:${MSC.uiScale.get()}" data-dir="left" data-open="false">
         <div class="main">
         <header>
           <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small> <small id="verCheck" class="meta"></small> <button id="verRefresh" class="mini" type="button" title="Check the hub's version again">Refresh</button> <button id="getIcons" class="mini" type="button" title="Save every missing skill and item icon in the hub now">Get icons</button> <small id="iconsLeft" class="meta"></small></div>
           <button id="theme" title="Theme: match browser, dark or light" aria-label="Change theme">◐</button>
-          <span class="sz" title="Panel size"><input type="range" id="scaleR" min="70" max="200" step="5" aria-label="Panel size"><input type="number" id="scaleN" min="70" max="200" step="5" aria-label="Panel size in percent">%</span>
+          <span class="sz" id="szMount" title="Size of everything the extension draws"></span>
           <button id="min" title="Minimise" aria-label="Minimise panel">–</button>
         </header>
-        <div id="topbar"><progress id="prog" value="0" max="1" class="hidden"></progress><div class="status" id="status" role="status" aria-live="polite"></div><div class="meta" id="needLine"></div></div>
+        <div id="topbar"><progress id="prog" value="0" max="1" class="hidden"></progress><div class="status" id="status" role="status" aria-live="polite"></div><div class="row" id="retryBox" hidden><button id="retryBtn" type="button" class="mini" title="Run the same step again">Retry</button></div><div class="meta" id="needLine"></div></div>
         <div class="meta" id="readerBox" role="status" hidden></div>
         <div class="meta caption" id="caption"></div>
         <div class="body" id="body">
           <nav class="tabs" id="tabs" role="tablist" aria-label="Sections"></nav>
           <div class="panes">
+            <div class="fb-sub tabsub" id="tabSub" aria-live="polite"></div>
 
             <section class="pane" data-pane="quick" role="tabpanel">
               <div class="card">
@@ -296,7 +308,7 @@
                 <label class="field" id="hCrateRow" hidden>Crate<select id="hCrate" aria-label="Crate"><option value="">Every crate</option><option value="dec2">Dec 2 Mystery Fashion Crate</option><option value="blackfriday">Black Friday Mystery Fashion Crate</option><option value="nov18">Nov 18 Mystery Fashion Crate</option><option value="nov4">Nov 4 Mystery Fashion Crate</option><option value="halloween">Halloween Mystery Fashion Crate</option><option value="launch">Launch Mystery Fashion Crate</option><option value="founders">Founder&#39;s Mystery Fashion Crate</option><option value="aurora">Aurora Mystery Fashion Crate</option></select></label>
               </div>
               <div class="card">
-                <h2>Which items <button id="hFromPage" class="mini" title="Copy type, class, level and name from the list open in this tab">Use this page's list</button></h2>
+                <h2>1. Which items <button id="hFromPage" class="mini" title="Copy type, class, level and name from the list open in this tab">Use this page's list</button></h2>
                 <!-- row 1: class and gender -->
                 <div class="row">
                   <div class="field grow jobs" id="hJobs" role="group" aria-label="Classes"><span>Class (only what that class can wear)</span><div class="chips"><label class="chipbox"><input type="checkbox" data-job="Warrior"> Warrior</label><label class="chipbox"><input type="checkbox" data-job="Mage"> Mage</label><label class="chipbox"><input type="checkbox" data-job="Bowman"> Bowman</label><label class="chipbox"><input type="checkbox" data-job="Thief"> Thief</label><label class="chipbox chipbox--any" title="Gear any class can wear: hats, a work glove, earrings"><input type="checkbox" data-job="Any"> Any class</label></div></div>
@@ -315,18 +327,14 @@
                 </div>
                 <p class="meta" id="hList"></p>
               </div>
-            </section>
-            <section class="pane" data-pane="stats" role="tabpanel">
               <div class="card">
-                <h2>Stats it must have <button type="button" id="hAddStat" class="mini" title="Add another stat">+ Add stat</button>
+                <h2>2. Stats it must have <button type="button" id="hAddStat" class="mini" title="Add another stat">+ Add stat</button>
                   <select id="hMatch" class="mini" aria-label="How the stats combine"><option value="all">all of these</option><option value="any">any of these</option></select></h2>
                 <div class="row slotsrow"><label class="field grow slotsfield">Upgrade slots <select id="hSlots" aria-label="Upgrade slots left"><option value="">any number</option><option value="clean">clean (all slots free)</option><option value="1">at least 1</option><option value="2">at least 2</option><option value="3">at least 3</option><option value="4">at least 4</option><option value="5">at least 5</option><option value="6">at least 6</option><option value="7">at least 7</option></select></label></div>
                 <div id="hStats"></div>
               </div>
-            </section>
-            <section class="pane" data-pane="scan" role="tabpanel">
-              <div class="card">
-                <h2>Scan and sort</h2>
+  <div class="card">
+                <h2>3. Start hunt <span class="meta">reads the listings of the items above, keeps those with your stats</span></h2>
                 <div class="row">
                   <label class="field">Listed within <select id="hWin" aria-label="Listed within">
                     <option value="1800">30 min</option><option value="3600" selected>1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option>
@@ -337,16 +345,16 @@
                   </select></label>
                 </div>
                 <div class="row">
-                  <button id="hGo" class="primary wide">Scan these items</button>
-                  <button id="hAgain" title="Change the numbers above and press this: the saved scan is filtered again, nothing is requested from the site">Filter saved scan</button>
+                  <button id="hGo" class="primary wide" title="Read the listings of the chosen items on cozy.markets and show the ones with your stats">Start hunt</button>
+                  <button id="hStop" disabled title="Stop reading (what was read is kept and shown)">Stop</button>
+                  <button id="hAgain" title="Change the numbers above and press this: the saved scan is filtered again, nothing is requested from the site">Filter again</button>
                 </div>
                 <progress id="hProg" value="0" max="1" class="hidden"></progress>
-                <div class="status" id="hStatus" role="status"></div>
+                <div class="status" id="hStatus" role="status" aria-live="polite">Press Start hunt.</div>
               </div>
               <div class="meta" id="hFlagBar" role="status"></div>
               <div class="list" id="hResults"></div>
             </section>
-
             <section class="pane" data-pane="prices" role="tabpanel">
               <div class="card">
                 <h2>meso.watch prices</h2>
@@ -371,6 +379,7 @@
           </details>
         </footer>
         </div>
+        <div id="toasts"></div>
         <aside class="rail" aria-label="Console and reading controls">
           <button class="tog" id="tog" type="button" title="Open or close the console (what the extension is doing, request by request)" aria-label="Open or close the console" aria-expanded="false"></button>
           <button id="rp" type="button" title="Pause or resume the reading" aria-label="Pause or resume">⏸</button>
@@ -381,6 +390,8 @@
       </div>`);
     document.documentElement.appendChild(host);
     try { mscMovable(root.querySelector(".panel"), root.querySelector("header"), "panel", root.querySelector("#expand")); } catch { /* fixed place */ }
+    MSC.uiScale.register(root.querySelector(".panel")); MSC.ui.setToastRoot(root.querySelector("#toasts"));
+    MSC.ui.scaleSlider(root.querySelector("#szMount"), { anchorEl: root.querySelector(".panel") });   // fixed-size slider: commits on release, keeps the panel's top-left corner
     try { MSC.dockApi?.attach(root.querySelector(".panel")); } catch (e) { log("error", `console drawer: ${e.message}`); }
     // The game files are the truth about what an item is. When the game changed on this PC, or the sites showed items the files lack (the hub refuses those),
     // the console says so and offers the extract again (the same offer the web apps make); asked once per situation, again after 6 hours.
@@ -408,7 +419,11 @@
       else if (t.matches("select")) { e.preventDefault(); const i = t.selectedIndex + (e.deltaY > 0 ? 1 : -1); if (i >= 0 && i < t.options.length) { t.selectedIndex = i; t.dispatchEvent(new Event("change", { bubbles: true })); } }
     }, { passive: false });
     const $ = (sel) => root.querySelector(sel);
-    const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; try { if (kind === "bad" || kind === "warn" || kind === "ok") { log(kind === "bad" ? "error" : kind, text); if (!MSC.jobBanner) banner(String(text), { kind: kind === "bad" ? "bad" : kind }); } /* a running job keeps the dock for its own progress */ } catch { /* the dock is optional */ } };   // the result also shows in the dock, the one card
+    let lastRetry = null;   // the step that was started last: an error shows a Retry button that repeats exactly that step
+    const status = (text, kind = "") => { const s = $("#status"); s.textContent = text; s.className = "status " + kind; { const rb = $("#retryBox"); if (rb) rb.hidden = !(kind === "bad" && lastRetry); } try { if (kind === "bad" || kind === "warn" || kind === "ok") { log(kind === "bad" ? "error" : kind, text); if (!MSC.jobBanner) banner(String(text), { kind: kind === "bad" ? "bad" : kind }); } /* a running job keeps the dock for its own progress */ } catch { /* the dock is optional */ } };   // the result also shows in the dock, the one card
+    // a button that does work: busy state (disabled, spinner, "Label…") while it runs, and an error status offers Retry for the same step
+    const onClick = (sel, label, fn) => { const el = $(sel); if (!el) return; el.addEventListener("click", (e) => { const run = () => MSC.ui.busy(el, () => fn(e), { label }); lastRetry = run; return run(); }); };
+    $("#retryBtn")?.addEventListener("click", () => { const r = lastRetry; $("#retryBox").hidden = true; if (r) r(); });
     const LAY = MSC.siteLayout;   // one table (SITE_LAYOUT in core.js) decides the tabs, the tools, the caption and the console lines of this site
     const siteName = LAY.label + " reader";
     $("#caption").textContent = `${LAY.use}  Gathers: ${LAY.gathers}.`;
@@ -426,16 +441,46 @@
     const TABS = LAY.tabs;   // Tools live in the footer, only the ones this site has
     for (const id of ["alerts", "gaps", "card", "places"]) { const b = $("#" + id); if (b) b.hidden = !LAY.tools.includes(id); }
     if (!LAY.tools.length) $("#foot").hidden = true;
-    const showTab = (id) => {
+    // what each tab is for: a tooltip on the tab and one muted line under the tabs
+    const TAB_INFO = {
+      quick: "Tick items of your list by type, name and price, then scan their listings. Reads cozy.markets, saves to the hub.",
+      lists: "Saved filters of your item list: show their items or scan them all in one go.",
+      items: "Your item list: add items, filter and tick them, then scan the ticked ones.",
+      hunt: "Find listings with the stats you want: 1 choose items, 2 set stats, 3 press Start hunt. Results appear below.",
+      prices: "meso.watch: the price table of this page is read and saved to the hub.",
+      meow: "meowdb: save the open item card and walk the crates that still miss a history.",
+      site: "What this site's reader has read, when, and a button to read it now.",
+    };
+    let currentPane = "";
+    const drawFor = { items: () => drawItems(), quick: () => drawQuick(), lists: () => renderPresets() };
+    let stale = new Set(Object.keys(drawFor));
+    const timed = (label, fn) => { const t = performance.now(); fn(); const ms = Math.round(performance.now() - t); if (ms >= 30) log("warn", `perf: ${label} took ${ms} ms`); return ms; };
+    const paintPane = (id) => { if (stale.has(id)) { stale.delete(id); timed("drawing the " + id + " tab", drawFor[id]); } };
+    // anything over 120 ms that blocks the page is written to the console (what ran long, right after a click)
+    try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.duration >= 120) log("warn", `perf: the page was blocked for ${Math.round(e.duration)} ms`); }).observe({ entryTypes: ["longtask"] }); } catch { /* not supported */ }
+    const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const showTab = async (id) => {
+      if (id === "stats" || id === "scan") id = "hunt";   // the old Stats and Results tabs are part of Hunt now
       if (!TABS.length) return;
       if (!TABS.some(([k]) => k === id)) id = TABS[0][0];
-      prefs.tab = id; savePrefs();
+      const t0 = performance.now(); currentPane = id;
+      prefs.tab = id; savePrefs(true);
       root.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.dataset.pane === id));
-      root.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === id)));
+      root.querySelectorAll("#tabs button").forEach((b) => { b.setAttribute("aria-selected", String(b.dataset.tab === id)); });
+      const sub = $("#tabSub"); if (sub) sub.textContent = TAB_INFO[id] || "";
+      if (stale.has(id)) {
+        // the tab shows at once with a plain "drawing" line; the rows follow in the next frame (the browser paints first)
+        const box = id === "items" ? $("#list") : id === "quick" ? $("#qList") : $("#presets");
+        if (box) put(box, h`<div class="empty" role="status"><progress></progress> Drawing the list from ${catalog.length.toLocaleString("en-US")} saved items…</div>`);
+        await nextFrame();
+        if (currentPane === id) paintPane(id);
+      }
+      await nextFrame();
+      log("info", `perf: ${id} tab ready ${Math.round(performance.now() - t0)} ms after the click (${catalog.length} saved items, list shows ${Math.min(listShown, catalog.length)})`);
     };
     if (!TABS.length) { $("#tabs").hidden = true; $("#toolsBox").open = true; }
     if (TABS.length < 2) $("#tabs").hidden = true;   // one tab: its card has its own heading
-    put($("#tabs"), TABS.map(([k, label]) => h`<button type="button" role="tab" data-tab="${k}">${label}</button>`));
+    put($("#tabs"), TABS.map(([k, label]) => h`<button type="button" role="tab" data-tab="${k}" title="${TAB_INFO[k] || ""}">${label}</button>`));
     $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); });
     if (LAY.id === "meso") {
       const seen = new Set();
@@ -446,7 +491,7 @@
       status("meso.watch: open the price table; its data is read and saved automatically.");
       const countRows = () => { try { $("#mesoRows").textContent = `${MSC.readMesoRows().length} rows on this page`; } catch { /* not ready */ } };
       countRows(); setInterval(() => { if (!document.hidden) countRows(); }, 2000);
-      $("#mesoNow").addEventListener("click", async () => {
+      onClick("#mesoNow", "Saving prices", async () => {
         const rows = MSC.readMesoRows(); if (!rows.length) return status("No price rows on this page yet: open a price table.", "warn");
         const p = MSC.listParams();
         try {
@@ -456,13 +501,26 @@
         } catch (err) { status(`Could not save (${err.message}). Start the hub first.`, "bad"); }
       });
     }
-    $("#scaleR").value = $("#scaleN").value = String(Math.round(prefs.scale * 100));
 
-    const save = async () => {
-      await setKey(CATALOG_KEY, catalog);
-      try { await sendToHub("/api/catalog", { items: catalog.map((x) => ({ id: x.id, name: x.name, category: x.category, favorite: x.favorite, last_scanned: x.last_scanned, lowest: x.lowest, listings: x.listings, usual: x.usual ?? null, crate: x.crate ?? null, source: location.hostname })) }); } catch { /* hub off: kept locally */ }
+    // the whole-catalog save is debounced (600 ms) and sent only when something really changed; feedback shows while it runs
+    const catSig = () => catalog.map((x) => [x.id, x.name, x.category, x.favorite ? 1 : 0, x.last_scanned, x.lowest, x.listings, x.usual ?? "", x.crate ?? ""].join("|")).join("\n");
+    let savedSig = catSig(), saveT = 0;
+    const flushSave = async () => {
+      clearTimeout(saveT); saveT = 0;
+      const sig = catSig(); if (sig === savedSig) return;
+      const n = catalog.length, job = {}; savedSig = sig;
+      MSC.ui.progress(job, { done: 0, total: 0, label: MSC.ui.pure.backendLabel({ action: "Saving", count: n, noun: "items on this PC and to the hub" }) });
+      let hubOk = true;
+      try {
+        await setKey(CATALOG_KEY, catalog);
+        try { await sendToHub("/api/catalog", { items: catalog.map((x) => ({ id: x.id, name: x.name, category: x.category, favorite: x.favorite, last_scanned: x.last_scanned, lowest: x.lowest, listings: x.listings, usual: x.usual ?? null, crate: x.crate ?? null, source: location.hostname })) }); } catch { hubOk = false; /* hub off: kept locally */ }
+      } finally { MSC.ui.forget(job); }
+      MSC.ui.toast(hubOk ? `Saved ${n.toLocaleString("en-US")} items` : `Saved ${n.toLocaleString("en-US")} items on this PC (hub not reachable)`, { kind: hubOk ? "ok" : "bad", ms: 1800 });
     };
-    const savePrefs = () => setKey(PREFS_KEY, prefs);
+    const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { flushSave().catch(() => {}); }, 600); return Promise.resolve(); };
+    addEventListener("pagehide", () => { if (saveT) flushSave(); });
+    let prefT = 0;
+    const savePrefs = (quiet) => { clearTimeout(prefT); prefT = setTimeout(async () => { await setKey(PREFS_KEY, prefs); if (!quiet) MSC.ui.flash($("#topbar")); }, 300); };
 
     // Theme cycles: match browser → dark → light.
     $("#theme").addEventListener("click", () => {
@@ -471,23 +529,14 @@
       savePrefs();
       status(`Theme: ${prefs.theme === "auto" ? "match browser" : prefs.theme}`);
     });
-    let scaleT = 0;
-    const setScale = (v) => {
-      const p = Math.min(200, Math.max(70, Math.round(Number(v) || 100)));
-      $("#scaleR").value = $("#scaleN").value = String(p); prefs.scale = p / 100;
-      requestAnimationFrame(() => root.querySelector(".panel").style.setProperty("--scale", String(prefs.scale)));
-      clearTimeout(scaleT); scaleT = setTimeout(savePrefs, 400);
-    };
-    $("#scaleR").addEventListener("input", (e) => setScale(e.target.value)); $("#scaleN").addEventListener("change", (e) => setScale(e.target.value));
-    for (const id of ["#scaleR", "#scaleN"]) $(id).addEventListener("wheel", (e) => { e.preventDefault(); setScale(prefs.scale * 100 + (e.deltaY < 0 ? 5 : -5)); }, { passive: false });
     // the icon and the full panel share the edge that is nearer the screen side, so the icon never jumps to the middle of the page
     const setMini = (on) => {
-      const pn = root.querySelector(".panel"), o = pn.getBoundingClientRect(), keepRight = o.left + o.width / 2 > innerWidth / 2, z0 = Number(getComputedStyle(pn).zoom) || 1;
+      const pn = root.querySelector(".panel"), o = pn.getBoundingClientRect(), keepRight = o.left + o.width / 2 > innerWidth / 2;
       prefs.mini = !!on; pn.classList.toggle("mini", !!on); if (on) MSC.dockApi?.setOpen?.(false);
-      // placed in the same frame (the square is 36 px wide at zoom 1): no wait, no jump
-      const n = pn.getBoundingClientRect(), z = Number(getComputedStyle(pn).zoom) || 1;
-      if (pn.style.left && pn.style.left !== "auto") pn.style.left = (keepRight ? o.right - n.width : o.left) / z + "px";
-      void z0; MSC.dockApi?.refresh?.(); pn.__mscClamp?.(); setTimeout(() => pn.__mscClamp?.(), 120);
+      // placed in the same frame: no wait, no jump
+      const n = pn.getBoundingClientRect();
+      if (pn.style.left && pn.style.left !== "auto") pn.style.left = (keepRight ? o.right - n.width : o.left) + "px";
+      MSC.dockApi?.refresh?.(); pn.__mscClamp?.(); setTimeout(() => pn.__mscClamp?.(), 120);
       savePrefs();
     };
     $("#min").addEventListener("click", () => setMini(true));
@@ -564,7 +613,7 @@
       else if (g("pscan")) { const p = find(g("pscan")); runScan(itemsOf(p).map((i) => i.id)); }
       else if (g("pdel")) { if (g("pdel").startsWith("b-")) prefs.hiddenLists = [...new Set([...(prefs.hiddenLists || []), g("pdel")])]; prefs.presets = (prefs.presets || []).filter((p) => p.id !== g("pdel")); prefs.presetFavs = (prefs.presetFavs || []).filter((id) => id !== g("pdel")); savePrefs(); render(); }
     });
-    $("#favScan").addEventListener("click", () => runScan(favItems().map((i) => i.id)));
+    onClick("#favScan", "Scanning", () => runScan(favItems().map((i) => i.id)));
     $("#favShow").addEventListener("click", () => { Object.assign(prefs, { filter: FAVCAT, nameFilter: "", favsOnly: false }); savePrefs(); $("#nf").value = ""; $("#favs").checked = false; render(); status(`${favItems().length} items from your favourite lists shown.`); });
     $("#presetSave").addEventListener("click", () => {
       const name = (window.prompt("Name for this list (it saves the name filter and type chosen in step 2):", prefs.nameFilter || "") || "").trim();
@@ -584,13 +633,16 @@
       return Date.now() - Date.parse(it.last_scanned) < 86400000 ? "fresh" : "stale";
     }
 
-    function render() {
-      const rows = shown();
+    let listShown = 60;   // rows drawn in the item list; "Show more" adds 60
+    const resetPage = () => { listShown = 60; };
+    function render() { stale = new Set(Object.keys(drawFor)); if (currentPane) paintPane(currentPane); }
+    function drawItems() {
+      const rows = shown(), win = MSC.ui.pure.pageWindow(rows.length, listShown);
       let lastGroup = null;
-      put($("#list"), rows.length ? rows.map((it) => h`${prefs.sort === "category" && it.category !== lastGroup ? h`<div class="grp">${(lastGroup = it.category) || "Other"}</div>` : ""}
+      put($("#list"), rows.length ? [...rows.slice(0, win.end).map((it) => h`${prefs.sort === "category" && it.category !== lastGroup ? h`<div class="grp">${(lastGroup = it.category) || "Other"}</div>` : ""}
         <div class="item" role="listitem" data-id="${it.id}">
           <input type="checkbox" data-sel="${it.id}" aria-label="Select ${it.name}" ?checked=${selected.has(it.id)}>
-          <button class="star ${it.favorite ? "on" : ""}" data-fav="${it.id}" title="Favourite" aria-label="Favourite">★</button>
+          <button class="star ${it.favorite ? "on" : ""}" data-fav="${it.id}" title="Favourite" aria-label="Favourite" aria-pressed="${it.favorite ? "true" : "false"}">★</button>
           <div style="min-width:0">
             <div class="name" title="${it.name}">${it.name}</div>
             <div class="meta"><span class="chip">${it.category}</span> ID ${it.id} · <span class="${freshClass(it)}">scanned ${ago(it.last_scanned)}</span>${it.lowest ? ` · low ${it.lowest.toLocaleString("en-US")}` : ""}</div>
@@ -599,19 +651,20 @@
             <select data-cat="${it.id}" aria-label="Category for ${it.name}">${CATEGORIES.map((c) => h`<option ?selected=${c === it.category}>${c}</option>`)}</select>
             <button data-del="${it.id}" title="Remove from list" aria-label="Remove ${it.name}">×</button>
           </div>
-        </div>`) : h`<div class="empty">Nothing here yet. Open an item list on cozy.markets and press “+ Items on this page”, or type an ID.</div>`);
-      $("#nfCount").textContent = `${rows.length} shown`;
+        </div>`), win.more ? h`<div class="row"><button id="listMore" class="wide">Show ${Math.min(60, win.more)} more (${win.more.toLocaleString("en-US")} left)</button></div>` : ""] : h`<div class="empty">Nothing here yet. Open an item list on cozy.markets and press “+ Items on this page”, or type an ID.</div>`);
+      $("#nfCount").textContent = `${rows.length.toLocaleString("en-US")} shown${win.more ? `, first ${win.end}` : ""}`;
       $("#selCount").textContent = `${selected.size} selected`;
       $("#pageCount").textContent = `${itemsOnThisPage().length} item links on this page`;
       $("#scan").textContent = selected.size ? `Scan ${selected.size} selected` : "Scan selected";
-      fillCats(); renderPresets(); drawQuick();
+      fillCats();
     }
+    $("#list").addEventListener("click", (e) => { if (e.target.closest("#listMore")) { listShown = MSC.ui.pure.pageWindow(shown().length, listShown).next; drawItems(); } });
 
     $("#nf").value = prefs.nameFilter || "";
-    $("#nf").addEventListener("input", (e) => { prefs.nameFilter = e.target.value; savePrefs(); render(); });
-    $("#cat").addEventListener("change", (e) => { prefs.filter = e.target.value; savePrefs(); render(); });
-    $("#sort").addEventListener("change", (e) => { prefs.sort = e.target.value; savePrefs(); render(); });
-    $("#favs").addEventListener("change", (e) => { prefs.favsOnly = e.target.checked; savePrefs(); render(); });
+    $("#nf").addEventListener("input", (e) => { prefs.nameFilter = e.target.value; savePrefs(); resetPage(); render(); });
+    $("#cat").addEventListener("change", (e) => { prefs.filter = e.target.value; savePrefs(); resetPage(); render(); });
+    $("#sort").addEventListener("change", (e) => { prefs.sort = e.target.value; savePrefs(); resetPage(); render(); });
+    $("#favs").addEventListener("change", (e) => { prefs.favsOnly = e.target.checked; savePrefs(); resetPage(); render(); });
     $("#gender").addEventListener("change", (e) => { prefs.gender = e.target.value; savePrefs(); $("#hGender").value = prefs.gender; render(); });
 
     $("#list").addEventListener("click", async (e) => {
@@ -620,8 +673,9 @@
       if (fav) { const it = catalog.find((x) => x.id === Number(fav.dataset.fav)); it.favorite = !it.favorite; await save(); render(); }
       else if (del) {
         const id = Number(del.dataset.del);
-        catalog = catalog.filter((x) => x.id !== id); selected.delete(id);
+        const gone = catalog.find((x) => x.id === id); catalog = catalog.filter((x) => x.id !== id); selected.delete(id);
         await save(); render(); status("Removed from the list.");
+        MSC.ui.toast(`Removed ${gone?.name || id} from the list`, { undo: async () => { if (gone && !catalog.some((x) => x.id === id)) { catalog.push(gone); await save(); render(); status(`${gone.name} is back in the list.`, "ok"); } } });
       }
     });
     $("#list").addEventListener("change", (e) => {
@@ -645,10 +699,11 @@
         added++;
       }
       await save(); render();
+      if (added) MSC.ui.toast(`Added ${added} item${added === 1 ? "" : "s"} to the list`);
       return added;
     }
 
-    $("#add").addEventListener("click", async () => {
+    onClick("#add", "Adding", async () => {
       const text = $("#q").value.trim();
       if (!text) return status("Type a name, an ID or an item URL.", "warn");
       const id = itemIdOf(text);
@@ -667,14 +722,14 @@
     });
     $("#q").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#add").click(); });
 
-    $("#pageAdd").addEventListener("click", async () => {
+    onClick("#pageAdd", "Adding", async () => {
       const items = itemsOnThisPage();
       if (!items.length) return status("No item links on this page.", "warn");
       const n = await addIds(items.map((x) => x.id));
       status(`Added ${n} new item(s) from this page (${items.length} links found).`, n ? "ok" : "");
     });
 
-    $("#listAll").addEventListener("click", async () => {
+    onClick("#listAll", "Reading the list", async () => {
       const u = new URL(location.href);
       const cat = u.searchParams.get("cat") || "";
       const crate = u.searchParams.get("crate") || "";
@@ -803,7 +858,7 @@
         setBusy(false);
       }
     }
-    $("#scan").addEventListener("click", () => runScan([...selected]));
+    onClick("#scan", "Scanning", () => runScan([...selected]));
 
     // ---- Hunt: scan the items you describe (type, class, level, name), keep it all, find the cheapest with the stats you set ----
     // Uses the same data the site's list and item pages use, one request at a time at least 100 ms apart (4 items in flight).
@@ -945,19 +1000,23 @@
       const scannedWin = hunt.windowSec / 60;
       hs(`${hits.length} match(es) · ${hunt.items.length} items scanned (last ${scannedWin} min, ${ago(hunt.scannedAt)})${noStat ? ` · ${noStat} listings show none of these stats` : ""}${winMs / 60000 > scannedWin ? " · widen the scan window to see older listings: scan again" : ""}`, hits.length ? "ok" : "warn");
     }
+    $("#hStop").addEventListener("click", () => { MSC.ctl.stopped = true; MSC.ctl.paused = false; $("#hStop").disabled = true; hs("Stopping: finishing the requests already sent…", "warn"); });
     $("#hAgain").addEventListener("click", () => {
       if (!hunt && !hubOn) return hs("Nothing scanned yet: press Scan these items first.", "warn");
       renderHunt();
     });
     for (const id of ["#hWin", "#hSort"]) $(id).addEventListener("change", renderHunt);
 
+    $("#hGo").addEventListener("click", () => { lastRetry = () => $("#hGo").click(); });
     $("#hGo").addEventListener("click", async () => {
       const lists = huntParams();
       const windowSec = Number($("#hWin").value);
       const base = lists[0];
       const lo = Number(hf.lvMin) || 0, hi = Number(hf.lvMax) || 0;
-      setBusy(true);
-      $("#hProg").classList.remove("hidden");
+      setBusy(true); MSC.ctl.stopped = false; $("#hGo").disabled = true; $("#hStop").disabled = false; $("#hGo").classList.add("fb-busy"); $("#hGo").setAttribute("aria-busy", "true");
+      const hJob = {}, P = MSC.ui.pure;
+      $("#hProg").classList.remove("hidden"); $("#hProg").removeAttribute("value");   // no total yet: moving bar
+      hs(P.backendLabel({ action: "Asking cozy.markets which items match", target: "(item lists)" }));
       try {
         // 1) the lists, exactly as the site's own filters build them
         const found = new Map();
@@ -981,22 +1040,24 @@
           items = items.filter((x) => { const g = genderOfId(x.game_id); return !g || g === want; });
         }
         if (!items.length) { hs("No items match this type, class, level and name on the site.", "warn"); return; }
-        const prog = $("#hProg"); prog.max = items.length; prog.value = 0;
+        const prog = $("#hProg"); prog.max = items.length; prog.value = 0; const hT0 = Date.now();
         hunt = { items: [], windowSec, scannedAt: new Date().toISOString(), params: base };
 
         // 2) every item's listings for the window, 4 at a time (the gate keeps requests 100 ms apart)
         let done = 0;
         await pool(items, 4, async (row) => {
+          if (MSC.ctl.stopped) return;   // Stop: the rest is skipped, what was read is kept and shown
           const rows = await captureListings(row.id, () => {}, windowSec);
           hunt.items.push({ id: row.id, name: row.name, game_id: row.game_id ?? null, lvl: row.lvl, sub: row.sub, cat: row.cat, usual: row.fm, rows, list: row });
           prog.value = ++done;
-          hs(`Scanning ${done}/${items.length}: ${row.name}`);
+          { const inf = P.progressInfo({ done, total: items.length, startedAt: hT0 }); hs(`${P.backendLabel({ action: "Reading the listings of", count: items.length, noun: "items from cozy.markets" })}: ${row.name}\n${P.progressText(inf)}`); MSC.ui.progress(hJob, { done, total: items.length, label: `Hunt: reading listings, ${row.name}` }); }
         });
 
         // 3) save everything to the hub: scans (all listings), price points (the list's usual prices), item data, icons
         const stamp = new Date().toISOString();
         const label = windowSec >= 86400 ? `${windowSec / 3600} hours` : windowSec >= 3600 ? `${windowSec / 3600} hour${windowSec === 3600 ? "" : "s"}` : `${windowSec / 60} min`;
         let saved = "saved to the hub";
+        hs(P.backendLabel({ action: "Saving", count: hunt.items.length, noun: "items with their listings to the hub" }));
         try {
           await sendToHub("/api/ingest", {
             format: "msclassic-market-v3", source: "cozy.markets", window: label, window_seconds: windowSec, captured_at: stamp, filter: { lists, max_level: hi || null },
@@ -1011,7 +1072,7 @@
           const need = hunt.items.filter((h) => !seen[h.id] || Date.now() - seen[h.id] > 7 * 86400000);
           let n = 0;
           await pool(need, 4, async (h) => {
-            hs(`Reading item data ${++n}/${need.length}: ${h.name}`);
+            hs(`${P.backendLabel({ action: "Reading item data for", count: need.length, noun: "items" })} (${++n} of ${need.length}): ${h.name}`);
             try { const d = await itemDetail(h.id); await sendToHub("/api/item-detail", d); seen[h.id] = Date.now(); } catch { /* next scan retries */ }
           });
           await setKey("msc.detail.v1", seen);
@@ -1034,16 +1095,18 @@
         await save(); render();
         renderHunt();
         $("#hStatus").textContent += ` · ${saved}`;
+        MSC.ui.finish(hJob, `Hunt done: ${hunt.items.length} items read, ${saved}`, saved.startsWith("hub not") ? "warn" : "ok"); MSC.ui.flash($("#hResults"));
       } catch (err) {
-        hs(`Stopped: ${err.message}`, "bad");
+        hs(`Stopped: ${err.message}`, "bad"); MSC.ui.finish(hJob, `Hunt stopped: ${err.message}`, "bad");
       } finally {
         $("#hProg").classList.add("hidden");
+        $("#hGo").disabled = false; $("#hStop").disabled = true; $("#hGo").classList.remove("fb-busy"); $("#hGo").removeAttribute("aria-busy");
         setBusy(false);
       }
     });
 
     // meowdb item card: read the page you have open and send it to the hub (no fetching from meowdb).
-    $("#card").addEventListener("click", async () => {
+    onClick("#card", "Saving the item card", async () => {
       if (!/meowdb.com$/.test(location.hostname)) return status("Open a meowdb item page first (meowdb.com/msclassic/item-db/…).", "warn");
       setBusy(true);
       try {
@@ -1053,12 +1116,12 @@
         status(`Could not save the card (${err.message}). Start the hub first.`, "bad");
       } finally { setBusy(false); }
     });
-    $("#places").addEventListener("click", async () => {
+    onClick("#places", "Saving categories", async () => {
       setBusy(true);
       try { for (const cat of ["Equip", "Use", "Setup", "Etc", "Cash"]) { status(`Categories: ${cat}`); await listItems({ cat }, (t) => status(`${cat}: ${t}`)); } status("Item categories saved to the hub.", "ok"); }
       catch (err) { status(`Stopped: ${err.message}`, "bad"); } finally { setBusy(false); }
     });
-    $("#alerts").addEventListener("click", async () => {
+    onClick("#alerts", "Asking the hub", async () => {
       try {
         const a = await getHub("/api/alerts");
         $("#alerts").textContent = "Check alerts";
@@ -1069,7 +1132,7 @@
         status(`${a.alerts.length} alert(s), ${a.gaps.length} rule gap(s).`, a.alerts.length ? "ok" : "");
       } catch (err) { status(`Alerts need the hub (${err.message}).`, "bad"); }
     });
-    $("#gaps").addEventListener("click", async () => {
+    onClick("#gaps", "Asking the hub", async () => {
       try {
         const g = await getHub("/api/data-gaps");
         $("#alerts-box").textContent = g.gaps.length
@@ -1118,8 +1181,8 @@
     $("#qList").addEventListener("change", (e) => { const id = Number(e.target.dataset?.qsel); if (!id) return; e.target.checked ? selected.add(id) : selected.delete(id); render(); });
     $("#qAll").addEventListener("click", () => { quickRows().slice(0, 200).forEach((it) => selected.add(it.id)); render(); });
     $("#qNone").addEventListener("click", () => { selected.clear(); render(); });
-    $("#qScan").addEventListener("click", () => runScan([...selected]));
-    $("#qPage").addEventListener("click", async () => {
+    onClick("#qScan", "Scanning", () => runScan([...selected]));
+    onClick("#qPage", "Adding and scanning", async () => {
       const items = itemsOnThisPage(); if (!items.length) return status("No item links on this page: open a list first.", "warn");
       await addIds(items.map((x) => x.id)); runScan(items.map((x) => x.id));
     });
@@ -1136,9 +1199,9 @@
     }
     if (LAY.id === "meowdb") {
       $("#mwCard").addEventListener("click", () => $("#card").click());
-      $("#mwHist").addEventListener("click", async () => { setBusy(true); try { const r = await MSC.fullHistory(); status(r ? `History filed: ${r.filed || 0} days.` : "History not filed: " + (MSC.fullHistory.lastError || "sign in to meowdb first"), r ? "ok" : "warn"); } finally { setBusy(false); } });
-      $("#mwNext").addEventListener("click", async () => { const r = await MSC.hubCall("/api/crate-queue", "GET"); const c = r.ok && r.json.crates.find((x) => !x.complete && x.todo > 0); if (c) await MSC.crateWalk(c.i, false); else status("Every crate is done.", "ok"); drawMeow(); });
-      $("#mwAll").addEventListener("click", async () => { await MSC.crateAll(); drawMeow(); });
+      onClick("#mwHist", "Reading history", async () => { setBusy(true); try { const r = await MSC.fullHistory(); status(r ? `History filed: ${r.filed || 0} days.` : "History not filed: " + (MSC.fullHistory.lastError || "sign in to meowdb first"), r ? "ok" : "warn"); } finally { setBusy(false); } });
+      onClick("#mwNext", "Scanning the crate", async () => { const r = await MSC.hubCall("/api/crate-queue", "GET"); const c = r.ok && r.json.crates.find((x) => !x.complete && x.todo > 0); if (c) await MSC.crateWalk(c.i, false); else status("Every crate is done.", "ok"); drawMeow(); });
+      onClick("#mwAll", "Scanning the crates", async () => { await MSC.crateAll(); drawMeow(); });
       $("#mwRefresh").addEventListener("click", drawMeow);
       $("#mwList").addEventListener("click", async (e) => { const b = e.target.closest("[data-crate]"); if (b) { await MSC.crateWalk(Number(b.dataset.crate), e.shiftKey); drawMeow(); } });
       drawMeow();
@@ -1191,8 +1254,25 @@
     }
 
     render(); showTab(prefs.tab || TABS[0]?.[0]);
-    if (restCursor) (async () => {
-      try { for (let n = 0; restCursor && n < 40; n++) restCursor = await loadItemsPage(restCursor); await setKey(CATALOG_KEY, catalog); } catch { /* hub went away: what arrived is kept for this visit */ } render();
+    log("info", `perf: panel ready ${Math.round(performance.now() - perfT0)} ms after the saved rows were read (${catalog.length} rows, hub refresh ${hubFirstP ? "in the background" : "done"})`);
+    (async () => {
+      const job = {}, P = MSC.ui.pure, feed = (label, done, total) => {
+        const info = MSC.ui.progress(job, { done, total, label }), pr = $("#prog");
+        pr.classList.remove("hidden"); if (info.known) { pr.max = info.total; pr.value = info.done; } else pr.removeAttribute("value");
+        const st = $("#status"); st.textContent = label + " · " + P.progressText(info); st.className = "status";
+      };
+      try {
+        if (hubFirstP) { feed(P.backendLabel({ action: "Asking the hub for", noun: "your saved items", page: 1 }), 0, 0); await hubFirstP; $("#gender").value = prefs.gender || "any"; $("#hGender").value = prefs.gender || "any"; render(); }
+        let n = 1;
+        for (; restCursor && n < 40; n++) {
+          feed(P.backendLabel({ action: "Asking the hub for", count: catalog.length, noun: "items so far", page: n + 1, pages: 40 }), 0, 0);
+          restCursor = await loadItemsPage(restCursor);
+          await new Promise((r) => setTimeout(r, 0));   // let the page draw and answer clicks between pages
+        }
+        if (n > 1 || hubFirstP) { feed(P.backendLabel({ action: "Saving", count: catalog.length, noun: "items on this PC" }), 0, 0); await setKey(CATALOG_KEY, catalog); }
+        MSC.ui.forget?.(job); $("#prog").classList.add("hidden"); $("#status").textContent = hubOn ? `${catalog.length.toLocaleString("en-US")} items loaded from the hub.` : "Hub not running: the saved list on this PC is used."; try { MSC.hideBanner?.(); } catch { /* ignore */ }
+      } catch { MSC.ui.forget?.(job); $("#prog").classList.add("hidden"); /* hub went away: what arrived is kept for this visit */ }
+      render();
     })();
   }
 
