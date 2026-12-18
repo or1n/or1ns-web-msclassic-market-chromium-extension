@@ -387,7 +387,7 @@
     // Theme cycles: match browser → dark → light.
     $("#theme").addEventListener("click", () => {
       prefs.theme = prefs.theme === "auto" ? "dark" : prefs.theme === "dark" ? "light" : "auto";
-      { const pn = root.querySelector(".panel"); pn.classList.remove("auto", "dark", "light"); pn.classList.add(prefs.theme); }
+      { const pn = root.querySelector(".panel"); pn.classList.remove("auto", "dark", "light"); pn.classList.add(prefs.theme); MSC.dockApi?.refresh?.(); }
       savePrefs();
       status(`Theme: ${prefs.theme === "auto" ? "match browser" : prefs.theme}`);
     });
