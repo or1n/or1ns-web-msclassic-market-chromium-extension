@@ -8,9 +8,6 @@
   // parts that load later (or only on their own site): called through MSC when they run
   const crateAll = (...a) => MSC.crateAll(...a);
   const crateWalk = (...a) => MSC.crateWalk(...a);
-  const grabPage = (...a) => MSC.grabPage(...a);
-  const startWalk = (...a) => MSC.startWalk(...a);
-  const stopWalk = (...a) => MSC.stopWalk(...a);
   // ---- listings ----
   // One shared gate keeps every request to the site at least DELAY_MS apart, however many run at once.
   // ---- live console: everything the extension does, as it happens (open it with the MSC console button) ----
@@ -197,11 +194,6 @@
     // the page actions that used to be on the blue bar: here, in the one dock
     const sa = root.getElementById("siteActs");
     const mk = (label, title, run) => { const b = document.createElement("button"); b.textContent = label; b.title = title; b.onclick = () => { try { run(); } catch (e) { log("error", e.message); } }; sa.append(b); };
-    if (location.hostname === "meowdb.com" || location.hostname === "cozy.markets" || location.hostname === "meso.watch") {
-      mk("Capture + expand all", "Open every collapsed part of this page, read every tab, then save it", () => grabPage({ expand: true, reason: "manual-expand", force: true }));
-      mk("Walk links", "Visit the pages this page links to in the same section, one after the other, and capture each", () => startWalk());
-      mk("Stop walk", "Stop the walk (what was read is kept)", () => stopWalk());
-    }
     if (location.hostname === "meowdb.com") {
       mk("Scan next crate", "Capture the meowdb page of every item of the next crate that is not done yet", async () => { const r = await hubCall("/api/crate-queue", "GET"); const c = r.ok && r.json.crates.find((x) => !x.complete && x.todo > 0); if (c) await crateWalk(c.i, false); else MSC.statusBar.idle("Every crate is DONE: nothing to scan", "ok"); });
       mk("Scan all missing", "Capture the price history of every item still missing, in every crate", () => crateAll());

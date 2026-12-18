@@ -3,7 +3,7 @@
   const MSC = globalThis.MSC;
   if (!MSC) return;   // core.js stopped early (a local app page): nothing to do here
   const {
-    CATALOG_KEY, CATEGORIES, DELAY_MS, NET_KEY, PREFS_KEY, SEED, WINDOW_SECONDS, ago,
+    CATALOG_KEY, CATEGORIES, DELAY_MS, PREFS_KEY, SEED, WINDOW_SECONDS, ago,
     banner, download, fetchItemPage, fmt, gate, genderOfId, getHub, getKey,
     guessCategory, h, itemIdOf, itemsOnThisPage, log, mscMovable, newItem, pool,
     put, sendToHub, setKey, siteFetch, sleep, slug, usualOf, walkListPages,
@@ -308,7 +308,6 @@
               <button id="alerts" title="Ask the hub which listings match your per-stat rules">Check alerts</button>
               <button id="gaps" title="What data is still missing for your items">Data gaps</button>
               <button id="card" title="On a meowdb item page: save its item card (stats, requirements) for the planner">Read item card (meowdb)</button>
-              <button id="capture" title="Save this page and what the site calls, for learning">Capture this page</button>
               <button id="places" title="Read the site's category lists once so the hub knows every item's category and sub category">Save item categories</button>
             </div>
             <div class="status" id="alerts-box" role="status"></div>
@@ -661,7 +660,7 @@
 
     // Scan: name and category from the item page, listings for the last 24 h, then the hub.
     function setBusy(busy) {
-      $("#scan").disabled = busy; $("#capture").disabled = busy; $("#prog").classList.toggle("hidden", !busy);
+      $("#scan").disabled = busy; $("#prog").classList.toggle("hidden", !busy);
     }
     // icons the hub does not have yet are read from the site's own icon address and saved to the hub (the web apps show them)
     async function uploadMissingIcons(ids) {
@@ -731,31 +730,6 @@
       }
     }
     $("#scan").addEventListener("click", () => runScan([...selected]));
-
-    // Learning: save this page (HTML, scripts, styles) and the network and click log to the hub.
-    $("#capture").addEventListener("click", async () => {
-      setBusy(true);
-      try {
-        const resources = [
-          ...[...document.scripts].map((s) => ({ kind: "script", src: s.src || null, inline: s.src ? null : s.textContent.length })),
-          ...[...document.querySelectorAll('link[rel="stylesheet"],link[rel="modulepreload"],link[rel="preload"]')].map((l) => ({ kind: l.rel, href: l.href })),
-        ];
-        // everything the page loaded (scripts and stylesheets, from the browser's own cache) and its visible text: more than a screenshot could show
-        const sources = [];
-        const urls = [...new Set([...document.scripts].map((s) => s.src).filter(Boolean).concat([...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href)))].filter((u) => u.startsWith(location.origin));
-        for (const u of urls.slice(0, 60)) { try { const r = await siteFetch(u, { credentials: "same-origin" }); if (!r.ok) continue; const t = await r.text(); if (t.length < 4e6) sources.push({ url: u, kind: u.split("?")[0].endsWith(".css") ? "style" : "script", text: t }); } catch { /* cross-origin or gone */ } }
-        const net = await getKey(NET_KEY, MSC.netBuffer);
-        const res = await sendToHub("/api/research/capture", {
-          site: location.hostname, url: location.href, title: document.title, reason: "manual",
-          html: "<!doctype html>\n" + document.documentElement.outerHTML, net, resources, sources, text: document.body ? document.body.innerText : "",
-        });
-        status(`Captured this page for learning: ${res.saved}`, "ok");
-      } catch (err) {
-        status(`Could not save the capture (${err.message}). Start the hub first.`, "bad");
-      } finally {
-        setBusy(false);
-      }
-    });
 
     // ---- Hunt: scan the items you describe (type, class, level, name), keep it all, find the cheapest with the stats you set ----
     // Uses the same data the site's list and item pages use, one request at a time at least 100 ms apart (4 items in flight).

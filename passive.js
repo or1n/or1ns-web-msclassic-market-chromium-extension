@@ -3,31 +3,12 @@
   const MSC = globalThis.MSC;
   if (!MSC) return;   // core.js stopped early (a local app page): nothing to do here
   const {
-    NET_KEY, NET_MAX, PREFS_KEY, ago, banner, clean, getKey, hideBanner,
-    sendToHub, setKey,
+    PREFS_KEY, ago, banner, clean, getKey, hideBanner,
+    sendToHub,
   } = MSC;
   // parts that load later (or only on their own site): called through MSC when they run
   const readMesoRows = (...a) => MSC.readMesoRows(...a);
-  // ---- learning: network log and clicks ----
-  let netBuffer = [];
-  let netFlush = null;
-  function recordNet(rec) {
-    netBuffer.push(rec);
-    if (netBuffer.length > NET_MAX) netBuffer = netBuffer.slice(-NET_MAX);
-    clearTimeout(netFlush);
-    netFlush = setTimeout(() => setKey(NET_KEY, netBuffer), 400);
-  }
-  window.addEventListener("message", (e) => {
-    if (e.source !== window || !e.data || !e.data.__msc) return;
-    recordNet(e.data.rec);
-  });
-  document.addEventListener("click", (e) => {
-    const el = e.target.closest && e.target.closest("a,button,[role=button],input,select,summary,li,td");
-    if (!el || el.closest("#msc-panel-host")) return;
-    recordNet({ type: "click", tag: el.tagName.toLowerCase(), text: clean(el.textContent).slice(0, 80), href: el.getAttribute("href") || null, page: location.pathname + location.search, at: Date.now() });
-  }, true);
-
-  // Network recorder runs in the page itself (MAIN world), so it sees the site's own calls.
+  // The page-side reader (MAIN world) hands over the data files the site itself loads (site parts listen for them); nothing is recorded or stored.
   try {
     const s = document.createElement("script");
     s.src = chrome.runtime.getURL("inject.js");
@@ -102,7 +83,6 @@
 
   // what the other parts use
   Object.defineProperties(MSC, {
-    netBuffer: { get: () => netBuffer, set: (v) => { netBuffer = v; }, enumerable: true },
     describe: { get: () => describe, enumerable: true },
     parseMesos: { get: () => parseMesos, enumerable: true },
     parseCount: { get: () => parseCount, enumerable: true },
