@@ -42,7 +42,7 @@
     .panel[data-place=top][data-open=false] .tog::before { content:"˄"; } .panel[data-place=bottom][data-open=false] .tog::before { content:"˅"; }
     /* minimised: one small square button in the same colours and font, movable like the panel */
     .mini-icon { display:none; }
-    .panel.mini { width:auto; max-height:none; background:var(--accent); border-color:var(--accent); --u:1px; }
+    .panel.mini { padding:0; margin:0; min-height:0; width:auto; max-height:none; background:var(--accent); border-color:var(--accent); --u:1px; }
     .panel.mini .main, .panel.mini .rail { display:none; }
     .panel.mini .mini-icon { display:grid; place-items:center; width:calc(36 * var(--u)); height:calc(36 * var(--u)); min-height:0; padding:0; border:0; border-radius:0; background:var(--accent); color:var(--accent-fg); font:800 calc(15 * var(--u))/1 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; cursor:grab; touch-action:none; }
     .panel.mini .mini-icon:focus-visible { outline:2px solid var(--fg); outline-offset:2px; }
