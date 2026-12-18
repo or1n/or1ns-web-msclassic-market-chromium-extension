@@ -135,10 +135,11 @@
   }
 
   // ---- automatic: when you open a page, when its address changes, and when its content changes ----
+  const AUTO_WHOLE_PAGE = false;
   function startAutoCapture() {
-    if (!["cozy.markets", "meso.watch", "meowdb.com", "kerning.gg", "msclassicfashion.com", "www.g2g.com", "www.nexon.com"].includes(location.hostname)) return;
-    if (location.hostname === "www.nexon.com" && !location.pathname.startsWith("/maplestory")) return;   // only the MapleStory pages of nexon.com
-    if (location.hostname === "meowdb.com" && !location.pathname.startsWith("/msclassic")) return;   // meowdb also hosts other games: they are never captured
+    // No site is saved whole any more: each site part sends only the fields the hub needs (market-snapshot, sales, price-points,
+    // api-capture, megaphone, meso-prices, classicrank/page). The "Capture" buttons still save one page by hand when pressed.
+    if (!AUTO_WHOLE_PAGE) return;
     statusBar.idle("MSClassic: watching this page", "ok");
     let last = "", stableSince = 0, lastHash = "";
     setInterval(async () => {
