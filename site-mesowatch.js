@@ -61,7 +61,9 @@
     if (arr.length < 5) return;
     const path = (() => { try { return new URL(e.data.url).pathname; } catch { return String(e.data.url); } })();
     log("info", `meso.watch data ${path}: ${arr.length} rows, ${pts.length} readable (fields: ${Object.keys(arr[0] || {}).join(", ").slice(0, 160)})`);
-    if (!mesoSeen.has(path)) { mesoSeen.add(path); try { await sendToHub("/api/research/capture", { site: "meso.watch", url: e.data.url, title: "data sample", reason: "meso-data", html: JSON.stringify(arr.slice(0, 40), null, 1), net: [], resources: [] }); } catch { /* hub off */ } }
+    // an item's sold list (item/<type>_<game id>.json): the sold rows go straight into the hub's sales, once per page per visit
+    const sold = /\/item\/([a-z]+_\d+)\.json$/i.exec(path);
+    if (sold && !mesoSeen.has(path)) { mesoSeen.add(path); try { const res = await sendToHub("/api/mesowatch/sold", { id: sold[1], rows: arr.slice(0, 50000) }); if (res && res.added) log("ok", `meso.watch sold list ${sold[1]}: ${res.added} new sales filed`); } catch { /* hub off */ } }
     if (!pts.length) return;
     try {
       const res = await sendToHub("/api/price-points", { source: "meso.watch", captured_at: new Date().toISOString(), context: { url: location.href, complete: pts.length >= 200 }, points: pts });
