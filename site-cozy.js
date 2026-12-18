@@ -48,9 +48,11 @@
     // the snapshot holds medians (average-type): sent when the hub's newest one is at least an hour old
     if (d && d.stats && P.avgDue(smark?.ts)) await sendToHub("/api/market-snapshot", { item_id: id, stats: d.stats, source: location.hostname });
     let rows = [];
+    // a date filter on the site's side: only the time since the hub's newest sale (plus the overlap), newest first, so most items answer in one small page
+    const saleSince = P.sinceTs(salemark?.ts), within = saleSince ? Math.min(604800, Math.max(3600, Math.ceil((Date.now() - Date.parse(saleSince)) / 1000))) : 604800;
     for (let page = 1; page <= 3; page++) {
       onStatus(`${id}: sales page ${page}`);
-      const j = await getJson(`/api/items/${id}/sightings?page=${page}&size=100&sort=price&dir=asc&within=604800&show=sold&group=1`);
+      const j = await getJson(`/api/items/${id}/sightings?page=${page}&size=100&sort=last_at&dir=desc&within=${within}&show=sold&group=1`);
       for (const r of j.rows || []) if (r.sold) rows.push({ sold_at: new Date(r.at * 1000).toISOString(), price: Number.isFinite(r.unit_price) ? r.unit_price : r.price, qty: r.qty ?? 1, shop: r.shop ?? null, shop_title: r.shop_title ?? null, channel: r.channel ?? null, room: r.fm_room ?? null, map_name: r.map_name ?? r.map ?? null, stats: r.stats || null });
       if (page >= (j.pages || 1)) break;
     }
