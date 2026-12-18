@@ -59,13 +59,15 @@
     if (level === "error") { savedErrors.push({ t: e.t.toISOString(), msg: e.msg }); savedErrors = savedErrors.slice(-200); xstore.set(ERRKEY, savedErrors); }
     try { (level === "error" ? console.error : console.log)("[MSClassic]", e.msg); } catch { /* ignore */ }
     paintConsole();
-    if (level === "error") openConsole(true);
+    if (level === "error") { openConsole(true); emitChange(); }
   }
   document.addEventListener("msc-log", (ev) => { try { log(ev.detail?.level || "info", ev.detail?.msg || ""); } catch { /* ignore */ } });
   // The console is part of the dock now: its log opens inside the same card (one place for everything the extension says).
   function ensureConsole() { if (!bannerHost && document.documentElement) dockBuild(); }
   const fmtLine = (e) => `${e.t.toLocaleTimeString("en-GB")} ${e.level.toUpperCase().padEnd(5)} ${e.msg}`;
-  function openConsole(on) { ensureConsole(); if (!dock) return; conOpenState = !!on; if (att) { att.open = !!on; dock.lgBox.hidden = false; placeDrawer(); } else dock.lgBox.hidden = !on; paintConsole(); }
+  const changeFns = new Set(), emitChange = () => changeFns.forEach((f) => { try { f(); } catch { /* gone */ } });
+  ctl.onChange?.(emitChange);
+  function openConsole(on) { ensureConsole(); if (!dock) return; conOpenState = !!on; queueMicrotask(emitChange); if (att) { att.open = !!on; dock.lgBox.hidden = false; placeDrawer(); } else dock.lgBox.hidden = !on; paintConsole(); }
   const RANK = { debug: 0, info: 1, ok: 1, warn: 2, error: 3 }; let lvMin = 0;
   function paintConsole() {
     ensureConsole(); if (!dock) return;
@@ -238,6 +240,7 @@
   setInterval(() => { if (!document.hidden && dock && (att ? att.open : conOpenState)) paintReqs(); }, 500);
   const dockApi = {
     attach(el) { att = { el, dir: "left", open: false, place: placePref }; el.__mscMove = placeDrawer; ensureConsole(); if (!dock) return; dock.lgBox.hidden = false; dock.box.classList.add("attached"); try { new ResizeObserver(placeDrawer).observe(el); } catch { /* old browser */ } setInterval(() => { if (!document.hidden) placeDrawer(); }, 1000); addEventListener("resize", placeDrawer); placeDrawer(); },
+    onChange(f) { changeFns.add(f); },
     toggle() { openConsole(!(att?.open)); },
     setOpen(on) { openConsole(!!on); },
     isOpen: () => !!att?.open,
