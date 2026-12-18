@@ -129,22 +129,31 @@
   const POLL_KEY = "msc.cozy.poll.v1", POLL_GAP_MS = 1200, POLL_EVERY_MS = 30 * 60000, POLL_MAX_PAGES = 80, POLL_MAX_429 = 3;
   const pollSleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const retryMs = (resp, fallback) => { const v = resp.headers.get("retry-after"); if (!v) return fallback; const s = Number(v); const ms = Number.isFinite(s) ? s * 1000 : Date.parse(v) - Date.now(); return Math.min(Math.max(Number.isFinite(ms) ? ms : fallback, 1000), 300000); };
+  // The hub keeps the per-source schedule (/api/source-state): it says WHEN the next read may start and how often it pays off. It never changes what a read fetches.
+  // Hub off: the fixed cadence, backoff and 1.2 s gap above are the fallback.
+  const SRC = "cozy.markets";
+  const srcCall = async (path, method, body) => { try { const r = await MSC.hubCall(path, method, body); const j = r?.json || r?.data || r; return j && typeof j === "object" ? j : null; } catch { return null; } };
   async function pollRun(force = false) {
     const st = (await MSC.getKey(POLL_KEY, null)) || { at: 0, newest: 0, etags: {} };
     const now = Date.now();
-    if (!force && (now - st.at < POLL_EVERY_MS || now < (st.backoffUntil || 0))) return st;
+    if (!force && (now - st.at < (st.intervalMs || POLL_EVERY_MS) || now < (st.backoffUntil || 0))) return st;
+    const ss = await srcCall("/api/source-state?source=" + encodeURIComponent(SRC));
+    if (!force && ss && ss.ok_now === false) return st;   // the hub says it is too early for this source
     if (st.running && now - st.running < 10 * 60000) return st;   // another cozy tab is already running it
     st.running = now; st.etags = st.etags || {}; await MSC.setKey(POLL_KEY, st);
     const pmarks = await MSC.marks("cozy.markets", "prices");   // watermarks: average-type fields go only when the hub's newest is an hour old; nothing is dropped
     let pages = 0, rows = 0, skipped = 0, filed = 0, hits = 0, newest = st.newest || 0, error = null, notModified = false;
+    let firstStatus = 0, firstEtag = null, firstModified = null, retryAfterS = 0;
     try {
       for (let page = 1; page <= POLL_MAX_PAGES; page++) {
         const url = `/api/items?page=${page}&size=100&sort=last_at&dir=desc`;
         let resp = null, wait = POLL_GAP_MS;
         for (let tries = 0; tries <= POLL_MAX_429; tries++) {
-          resp = await fetch(url, { credentials: "same-origin", headers: st.etags[url] ? { "If-None-Match": st.etags[url] } : {} });
+          const inm = st.etags[url] || (page === 1 ? ss?.etag : null), ims = page === 1 ? ss?.last_modified : null;
+          resp = await fetch(url, { credentials: "same-origin", headers: { ...(inm ? { "If-None-Match": inm } : {}), ...(ims && !inm ? { "If-Modified-Since": ims } : {}) } });
+          if (page === 1) { firstStatus = resp.status; firstEtag = resp.headers.get("etag"); firstModified = resp.headers.get("last-modified"); }
           if (resp.status !== 429 && resp.status !== 503) break;
-          hits++; wait = retryMs(resp, Math.min(10000 * 2 ** tries, 300000));
+          hits++; wait = retryMs(resp, Math.min(10000 * 2 ** tries, 300000)); if (resp.headers.get("retry-after")) retryAfterS = Math.round(wait / 1000);
           log("warn", `cozy.markets list: ${resp.status}, waiting ${Math.round(wait / 1000)} s (Retry-After honoured)`);
           if (tries === POLL_MAX_429) { st.backoffUntil = Date.now() + Math.max(wait, 15 * 60000); throw new Error(`the site keeps answering ${resp.status}; paused for 15 min`); }
           await pollSleep(wait);
@@ -169,6 +178,10 @@
       }
       st.newest = newest;
     } catch (e) { error = String(e.message || e); log("warn", `cozy.markets list read stopped: ${error}`); }
+    // report this poll to the hub and use the interval it measured for the next one
+    const rep = await srcCall("/api/source-state", "POST", { source: SRC, status: firstStatus || (error ? 0 : 200), etag: firstEtag || undefined, last_modified: firstModified || undefined, changed: rows > 0 || filed > 0, retry_after_s: retryAfterS || undefined });
+    st.intervalMs = rep && Number.isFinite(rep.interval_s) ? rep.interval_s * 1000 : 0;
+    if (rep?.next_ok_at && rep.ok_now === false) st.backoffUntil = Math.max(st.backoffUntil || 0, Date.parse(rep.next_ok_at) || 0);
     const out = { ...st, at: Date.now(), running: 0, ok: !error, error, pages, rows, filed, skipped, rateHits: hits, notModified, last: { pages, rows, filed } };
     await MSC.setKey(POLL_KEY, out);
     if (filed) MSC.needForget("cozy.markets");   // the hub has new prices: ask again next time

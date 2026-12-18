@@ -92,10 +92,8 @@
   function mscMovable(el, handle, key, extra) {
     if (!el || !handle || el.dataset.mscMovable) return; el.dataset.mscMovable = "1";
     const K = "msc.pos." + key, M = 8;
-    // a surface drawn with CSS zoom (the panel's size setting) has its left/top scaled too: screen places are divided by the zoom before they are written back
-    const Z = () => Number(getComputedStyle(el).zoom) || 1;
     let drag = null, raf = 0, nx = 0, ny = 0, justMoved = false;
-    const place = (x, y) => { const z = Z(); el.style.left = x / z + "px"; el.style.top = y / z + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; };
+    const place = (x, y) => { el.style.left = x + "px"; el.style.top = y + "px"; el.style.right = "auto"; el.style.bottom = "auto"; el.style.transform = "none"; };
     const inside = (x, y, w, h) => [Math.min(Math.max(M, x), Math.max(M, innerWidth - w - M)), Math.min(Math.max(M, y), Math.max(M, innerHeight - h - M))];
     const clamp = () => { if (drag) return; fitInside(el, M); const r = el.getBoundingClientRect(); if (!r.width) return; const [x, y] = inside(r.left, r.top, r.width, r.height); if (Math.abs(x - r.left) > 1 || Math.abs(y - r.top) > 1) place(x, y); };
     let clampQ = 0; const clampSoon = () => { if (!clampQ) clampQ = requestAnimationFrame(() => { clampQ = 0; clamp(); }); };
@@ -120,7 +118,7 @@
     requestAnimationFrame(clamp); setInterval(() => { if (!document.hidden) clampSoon(); }, 4000);   // a safety net: whatever moved it (zoom, a page script, a saved place from a bigger window), it comes back inside
   }
   // never bigger than the window: a surface taller or wider than the window scrolls inside instead of hanging off the edge (styles are written only when they change)
-  function fitInside(el, m) { const z = Number(getComputedStyle(el).zoom) || 1, w = `${(innerWidth - 2 * m) / z}px`, h = `${(innerHeight - 2 * m) / z}px`; if (el.style.maxWidth !== w) el.style.maxWidth = w; if (el.style.maxHeight !== h) el.style.maxHeight = h; if (!el.style.overflow) el.style.overflow = "auto"; if (el.style.boxSizing !== "border-box") el.style.boxSizing = "border-box"; }
+  function fitInside(el, m) { const w = `${innerWidth - 2 * m}px`, h = `${innerHeight - 2 * m}px`; if (el.style.maxWidth !== w) el.style.maxWidth = w; if (el.style.maxHeight !== h) el.style.maxHeight = h; if (!el.style.overflow) el.style.overflow = "auto"; if (el.style.boxSizing !== "border-box") el.style.boxSizing = "border-box"; }
   let bannerHost = null, dock = null;
   // attached: the dock is the console drawer of the panel (same height, same colours, on the side with room); null on pages without the panel
   let att = null, standaloneOk = false, placePref = "side";   // standaloneOk: the page has no panel (checked a few seconds after load), so the dock may show as its own card
@@ -140,33 +138,33 @@
   }
   function dockBuild() {
     bannerHost = document.createElement("div"); bannerHost.id = "msc-banner-host"; bannerHost.attachShadow({ mode: "open" }); document.documentElement.appendChild(bannerHost);
-    const root = bannerHost.shadowRoot;
+    const root = bannerHost.shadowRoot; MSC.uiScale?.register(bannerHost);   // the dock scales with the panel: one setting, one variable
     put(root, h`<style>
-      :host{all:initial}
-      *{scrollbar-width:thin;scrollbar-color:var(--line) transparent}*::-webkit-scrollbar{width:10px;height:10px}*::-webkit-scrollbar-track{background:transparent}*::-webkit-scrollbar-thumb{background:var(--line);border:2px solid transparent;background-clip:content-box;border-radius:6px}*::-webkit-scrollbar-thumb:hover{background:var(--muted);background-clip:content-box;border:2px solid transparent}*::-webkit-scrollbar-corner{background:transparent}
+      :host{all:initial;--u:calc(1px * var(--scale,1))}
+      *{scrollbar-width:thin;scrollbar-color:var(--line) transparent}*::-webkit-scrollbar{width:calc(10 * var(--u));height:calc(10 * var(--u))}*::-webkit-scrollbar-track{background:transparent}*::-webkit-scrollbar-thumb{background:var(--line);border:2px solid transparent;background-clip:content-box;border-radius:calc(6 * var(--u))}*::-webkit-scrollbar-thumb:hover{background:var(--muted);background-clip:content-box;border:2px solid transparent}*::-webkit-scrollbar-corner{background:transparent}
       .box{color-scheme:dark;--bg:#151718;--bg2:#1b1e20;--panel:#202325;--panel2:#272b2e;--line:#3a4048;--fg:#e6e3de;--muted:#9aa2ae;--accent:#f0952e;--ok:#96c79c;--warn:#c7b073;--bad:#e07a7a;--st:var(--accent);
-        position:fixed;right:16px;bottom:16px;z-index:2147483646;width:min(380px,calc(100vw - 16px));display:flex;flex-direction:column;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-left:4px solid var(--st);box-shadow:0 8px 24px #0007;font:13px/1.4 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;overflow:hidden}
+        position:fixed;right:calc(16 * var(--u));bottom:calc(16 * var(--u));z-index:2147483646;width:min(calc(380 * var(--u)),calc(100vw - calc(16 * var(--u))));display:flex;flex-direction:column;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-left:calc(4 * var(--u)) solid var(--st);box-shadow:0 calc(8 * var(--u)) calc(24 * var(--u)) #0007;font:calc(13 * var(--u))/1.4 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;overflow:hidden}
       .box.light{color-scheme:light;--bg:#f3e7cf;--bg2:#ead9b8;--panel:#fffaf0;--panel2:#f6ebd3;--line:#d9b98a;--fg:#3b2410;--muted:#7a5d3c;--accent:#e0761f;--ok:#366341;--warn:#6b592f;--bad:#a83232}
       @media (prefers-color-scheme:light){.box.auto{color-scheme:light;--bg:#f3e7cf;--bg2:#ead9b8;--panel:#fffaf0;--panel2:#f6ebd3;--line:#d9b98a;--fg:#3b2410;--muted:#7a5d3c;--accent:#e0761f;--ok:#366341;--warn:#6b592f;--bad:#a83232}}
       .box.ok{--st:var(--ok)}.box.bad{--st:var(--bad)}.box.warn{--st:var(--warn)}
-      .bar{display:flex;align-items:center;gap:6px;padding:6px 8px 6px 10px;cursor:grab;user-select:none;background:var(--bg2);border-bottom:1px solid var(--line);touch-action:none}
+      .bar{display:flex;align-items:center;gap:calc(6 * var(--u));padding:calc(6 * var(--u)) calc(8 * var(--u)) calc(6 * var(--u)) calc(10 * var(--u));cursor:grab;user-select:none;background:var(--bg2);border-bottom:1px solid var(--line);touch-action:none}
       .bar:active{cursor:grabbing}.ttl{flex:1;font-weight:700;letter-spacing:.02em}
-      .ib{all:unset;cursor:pointer;padding:0 8px;line-height:20px;border:1px solid var(--line);background:var(--panel2);color:var(--fg)}.ib:hover{border-color:var(--accent)}.ib:focus-visible{outline:2px solid var(--accent)}
-      .body{padding:8px 10px;display:grid;gap:8px;overflow:auto;min-height:0}.box.min .body{display:none}
+      .ib{all:unset;cursor:pointer;padding:0 calc(8 * var(--u));line-height:calc(20 * var(--u));border:1px solid var(--line);background:var(--panel2);color:var(--fg)}.ib:hover{border-color:var(--accent)}.ib:focus-visible{outline:2px solid var(--accent)}
+      .body{padding:calc(8 * var(--u)) calc(10 * var(--u));display:grid;gap:calc(8 * var(--u));overflow:auto;min-height:0}.box.min .body{display:none}
       .msg{word-break:break-word}.msg:empty{display:none}
-      .prog{height:6px;background:var(--panel2);border:1px solid var(--line);overflow:hidden}.prog>i{display:block;height:100%;width:0;background:var(--st);transition:width .25s}
-      .meta{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-      .acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);padding:2px 9px;cursor:pointer}.acts button:hover{border-color:var(--accent)}
-      .reqs{border:1px solid var(--line);background:var(--panel);padding:6px 8px;display:grid;gap:2px;font:11.5px/1.35 ui-monospace,Consolas,monospace}.reqs[hidden]{display:none}
-      .reqs .sum{color:var(--muted);font-family:inherit;white-space:normal}.reqs .row{display:flex;gap:8px}.reqs .u{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.reqs .t{color:var(--accent);font-variant-numeric:tabular-nums}.reqs .q{color:var(--muted)}
-      .chip{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:36px;height:36px;display:none;place-items:center;font:800 15px "Segoe UI Variable","Segoe UI",system-ui,sans-serif;background:var(--accent,#f0952e);color:#1a1206;border:1px solid var(--accent,#f0952e);border-radius:0;cursor:pointer;box-shadow:0 8px 24px #0007}
-      .lgbox{display:grid;gap:6px;min-height:0}.lgbox[hidden]{display:none}
-      .lg{margin:0;padding:8px;height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--panel);border:1px solid var(--line);font:var(--lf,11.5px)/1.4 ui-monospace,Consolas,monospace}
-      #dlv{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);padding:2px 4px}.fs{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.fs input[type=range]{flex:1;min-width:60px;accent-color:var(--accent)}.fs input[type=number]{width:3.4em;background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:1px 4px;font:inherit;text-align:center;appearance:textfield}.fs input[type=number]::-webkit-inner-spin-button{appearance:none}
+      .prog{height:calc(6 * var(--u));background:var(--panel2);border:1px solid var(--line);overflow:hidden}.prog>i{display:block;height:100%;width:0;background:var(--st);transition:width .25s}
+      .meta{display:flex;justify-content:space-between;gap:calc(8 * var(--u));font-size:calc(12 * var(--u));color:var(--muted);font-variant-numeric:tabular-nums}
+      .acts{display:flex;gap:calc(6 * var(--u));flex-wrap:wrap}.acts button{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);padding:2px calc(9 * var(--u));cursor:pointer}.acts button:hover{border-color:var(--accent)}
+      .reqs{border:1px solid var(--line);background:var(--panel);padding:calc(6 * var(--u)) calc(8 * var(--u));display:grid;gap:2px;font:calc(11.5 * var(--u))/1.35 ui-monospace,Consolas,monospace}.reqs[hidden]{display:none}
+      .reqs .sum{color:var(--muted);font-family:inherit;white-space:normal}.reqs .row{display:flex;gap:calc(8 * var(--u))}.reqs .u{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.reqs .t{color:var(--accent);font-variant-numeric:tabular-nums}.reqs .q{color:var(--muted)}
+      .chip{position:fixed;right:calc(16 * var(--u));bottom:calc(16 * var(--u));z-index:2147483646;width:calc(36 * var(--u));height:calc(36 * var(--u));display:none;place-items:center;font:800 calc(15 * var(--u)) "Segoe UI Variable","Segoe UI",system-ui,sans-serif;background:var(--accent,#f0952e);color:#1a1206;border:1px solid var(--accent,#f0952e);border-radius:0;cursor:pointer;box-shadow:0 calc(8 * var(--u)) calc(24 * var(--u)) #0007}
+      .lgbox{display:grid;gap:calc(6 * var(--u));min-height:0}.lgbox[hidden]{display:none}
+      .lg{margin:0;padding:calc(8 * var(--u));height:calc(220 * var(--u));overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--panel);border:1px solid var(--line);font:var(--lf,calc(11.5 * var(--u)))/1.4 ui-monospace,Consolas,monospace}
+      #dlv{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);padding:2px calc(4 * var(--u))}.fs{display:flex;align-items:center;gap:calc(6 * var(--u));font-size:calc(12 * var(--u));color:var(--muted)}.fs input[type=range]{flex:1;min-width:calc(60 * var(--u));accent-color:var(--accent)}.fs input[type=number]{width:3.4em;background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:1px calc(4 * var(--u));font:inherit;text-align:center;appearance:textfield}.fs input[type=number]::-webkit-inner-spin-button{appearance:none}
       .lg .warn{color:var(--warn)}.lg .error{color:var(--bad)}.lg .ok{color:var(--ok)}.lg .debug{color:var(--muted)}
-      .box.attached{border-left-width:1px;border-top-color:var(--st);border-top-width:3px}.box.attached .bar{cursor:default}.box.attached #min,.box.attached #hide,.box.attached #logbtn,.box.attached #acts{display:none}
-      .pl{display:none}.box.attached .pl{display:inline-block}.pl[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.box.attached .body{display:flex;flex-direction:column;flex:1}.box.attached .lgbox{display:flex;flex-direction:column;flex:1}.box.attached .lg{height:auto;flex:1;min-height:90px}
-      @media (prefers-reduced-motion:reduce){.prog>i{transition:none}}</style>
+      .box.attached{border-left-width:1px;border-top-color:var(--st);border-top-width:calc(3 * var(--u))}.box.attached .bar{cursor:default}.box.attached #min,.box.attached #hide,.box.attached #logbtn,.box.attached #acts{display:none}
+      .pl{display:none}.box.attached .pl{display:inline-block}.pl[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.box.attached .body{display:flex;flex-direction:column;flex:1}.box.attached .lgbox{display:flex;flex-direction:column;flex:1}.box.attached .lg{height:auto;flex:1;min-height:calc(90 * var(--u))}
+      @media (prefers-reduced-motion:reduce){.prog>i{transition:none}}${MSC.ui?.css || ""}</style>
       <div class="box auto" id="box" role="status" aria-live="polite"><div class="bar" id="bar"><span class="ttl" id="ttl">MSClassic</span><button class="ib" id="min" title="Collapse or expand" aria-label="Collapse or expand">–</button><button class="ib" id="hide" title="Hide (a small button stays)" aria-label="Hide">×</button><button class="ib pl" id="pl-top" title="Console above the panel" aria-label="Console above the panel">⤒</button><button class="ib pl" id="pl-side" title="Console beside the panel" aria-label="Console beside the panel">⇆</button><button class="ib pl" id="pl-bottom" title="Console below the panel" aria-label="Console below the panel">⤓</button></div>
       <div class="body"><div class="msg" id="msg"></div><div class="prog" id="prog" hidden><i id="fill"></i></div><div class="meta" id="meta" hidden><span id="pc"></span><span id="sp"></span><span id="eta"></span></div><div class="acts" id="acts"></div>
       <div class="reqs" id="reqs" hidden></div>
@@ -185,7 +183,7 @@
     root.getElementById("min").addEventListener("click", () => { box.classList.toggle("min"); dockClamp(); save(); });
     root.getElementById("hide").addEventListener("click", () => { dock.hidden = true; box.style.display = "none"; chip.style.display = "block"; });
     dock.ttl = root.getElementById("ttl"); dock.reqs = root.getElementById("reqs"); const FSK = "msc.console.font", PLK = "msc.console.place", fsr = root.getElementById("fsr"), fsn = root.getElementById("fsn");
-    const setFont = (v, keep) => { v = Math.min(24, Math.max(9, Math.round(Number(v) || 12))); fsr.value = fsn.value = String(v); dock.lg.style.setProperty("--lf", v + "px"); if (!keep) xstore.set(FSK, v); };
+    const setFont = (v, keep) => { v = Math.min(24, Math.max(9, Math.round(Number(v) || 12))); fsr.value = fsn.value = String(v); dock.lg.style.setProperty("--lf", `calc(${v} * var(--u))`); if (!keep) xstore.set(FSK, v); };
     fsr.addEventListener("input", () => setFont(fsr.value)); fsn.addEventListener("change", () => setFont(fsn.value));
     fsn.addEventListener("wheel", (e) => { e.preventDefault(); setFont(Number(fsn.value) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
     fsr.addEventListener("wheel", (e) => { e.preventDefault(); setFont(Number(fsr.value) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
@@ -218,10 +216,11 @@
     const cls = "box attached " + (el.classList.contains("light") ? "light" : el.classList.contains("dark") ? "dark" : "auto") + (dock.kind ? " " + dock.kind : ""); if (dock.box.className !== cls) dock.box.className = cls;
     let w, h, x, y, pl = att.place;
     // above / below: as wide as the panel; falls back to the side when there is less than 140 px of room there
-    if (pl === "top" && r.top - 8 < 140) pl = "side"; if (pl === "bottom" && innerHeight - r.bottom - 8 < 140) pl = "side";
-    if (pl === "top" || pl === "bottom") { w = r.width; h = Math.min(320, pl === "top" ? r.top - 8 : innerHeight - r.bottom - 8); x = r.left; y = pl === "top" ? r.top - h : r.bottom; }
-    else { const rl = r.left - 8, rr = innerWidth - r.right - 8; if (att.dir === "left" ? rl < 220 && rr > rl : rr < 220 && rl > rr) att.dir = att.dir === "left" ? "right" : "left";   // the side with no room: use the other one
-      const room = att.dir === "left" ? r.left - 8 : innerWidth - r.right - 8; w = Math.max(220, Math.min(400, room)); h = r.height; y = r.top; x = att.dir === "left" ? r.left - w : r.right; }
+    const S = MSC.uiScale?.get() || 1;   // the one shared scale: the drawer's limits grow with the panel
+    if (pl === "top" && r.top - 8 < 140 * S) pl = "side"; if (pl === "bottom" && innerHeight - r.bottom - 8 < 140 * S) pl = "side";
+    if (pl === "top" || pl === "bottom") { w = r.width; h = Math.min(320 * S, pl === "top" ? r.top - 8 : innerHeight - r.bottom - 8); x = r.left; y = pl === "top" ? r.top - h : r.bottom; }
+    else { const rl = r.left - 8, rr = innerWidth - r.right - 8; if (att.dir === "left" ? rl < 220 * S && rr > rl : rr < 220 * S && rl > rr) att.dir = att.dir === "left" ? "right" : "left";   // the side with no room: use the other one
+      const room = att.dir === "left" ? r.left - 8 : innerWidth - r.right - 8; w = Math.max(220 * S, Math.min(400 * S, room)); h = r.height; y = r.top; x = att.dir === "left" ? r.left - w : r.right; }
     el.dataset.dir = att.dir; el.dataset.place = pl; el.dataset.open = "true";
     const set = (k, v) => { if (b[k] !== v) b[k] = v; };
     set("display", "flex"); set("width", w + "px"); set("height", h + "px"); set("top", y + "px"); set("left", x + "px"); set("bottom", "auto"); set("right", "auto"); set("maxWidth", "none"); set("maxHeight", "none");
@@ -248,19 +247,23 @@
     pausedNow: () => !!ctl.paused,
   };
   const fmtDur = (ms) => (ms < 60000 ? Math.round(ms / 1000) + " s" : Math.floor(ms / 60000) + " min " + Math.round((ms % 60000) / 1000) + " s");
-  function banner(text, { kind = "info", actions = [] } = {}) {
+  function banner(text, { kind = "info", actions = [], progress = null, busy = false, t0 = 0 } = {}) {
     if (!bannerHost) dockBuild();
     const d = dock, clean = String(text || "").replace(/^MSClassic:\s*/, "");
     d.kind = kind === "ok" || kind === "bad" || kind === "warn" ? kind : ""; d.box.classList.remove("ok", "bad", "warn"); if (kind === "ok") d.box.classList.add("ok"); else if (kind === "bad") d.box.classList.add("bad"); else if (kind === "warn") d.box.classList.add("warn");
     d.msg.textContent = clean;
     // progress: "scanned 12 of 40: Name", "History 12 of 300", "List page 2 of 5": a bar, the rate and the time left
-    const m = /(\d[\d,]*)\s+of\s+(\d[\d,]*)/i.exec(clean);
+    const m = progress ? [null, String(progress.done), String(progress.total)] : /(\d[\d,]*)\s+of\s+(\d[\d,]*)/i.exec(clean);
+    d.fill.parentElement.classList.toggle("fb-ind", !!busy && !m);
     if (m && kind === "info") {
       const n = Number(m[1].replace(/,/g, "")), tot = Number(m[2].replace(/,/g, "")), now = Date.now();
       if (tot !== dockStats.total || n < dockStats.last) { dockStats.total = tot; dockStats.t0 = now; }
       dockStats.last = n; const el = Math.max(1, now - dockStats.t0), rate = n / (el / 1000), left = rate > 0 ? ((tot - n) / rate) * 1000 : 0;
       d.prog.hidden = false; d.meta.hidden = false; d.fill.style.width = Math.min(100, (n / tot) * 100).toFixed(1) + "%";
       d.pc.textContent = Math.round((n / tot) * 100) + "% (" + n + " of " + tot + ")"; d.sp.textContent = n > 1 ? rate.toFixed(rate < 1 ? 2 : 1) + " per s" : ""; d.eta.textContent = n > 1 && n < tot ? "about " + fmtDur(left) + " left" : n >= tot ? "done" : "";
+    } else if (busy && kind === "info") {   // total unknown: an animated bar and the time so far
+      if (!dockStats.ind || t0 !== dockStats.indT) { dockStats.ind = true; dockStats.indT = t0; } const el = Date.now() - (t0 || Date.now());
+      d.prog.hidden = false; d.meta.hidden = false; d.fill.style.width = ""; d.pc.textContent = "working"; d.sp.textContent = ""; d.eta.textContent = MSC.ui?.pure ? MSC.ui.pure.fmtDuration(el) + " so far" : "";
     } else if (kind !== "info") { d.prog.hidden = true; d.meta.hidden = true; dockStats.total = 0; }
     put(d.acts, actions.map((a, i) => h`<button data-a="${i}">${a.label}</button>`));
     d.acts.querySelectorAll("button[data-a]").forEach((b) => b.addEventListener("click", () => actions[Number(b.dataset.a)].run()));

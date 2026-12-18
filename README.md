@@ -18,7 +18,7 @@ Part of [or1n's web apps](https://github.com/or1n/or1ns-web-apps) · repo `or1ns
 
 ## What it does
 
-- Items and Hunt tabs: scan listings, presets, multi-stat hunt, sales and market history reads.
+- Tabs (cozy.markets): Quick scan, Lists, Items and Hunt (see "Tabs and results"); every tab has a one-line purpose under the tab bar and as its tooltip.
 - Reading, not saving pages: every site part reads only the fields the hub needs (prices, sold lists, listings, drop rates, megaphone medians, meso rates, worn counts, nexon.com news and crate posts) and sends them to the matching hub route. Whole pages are never saved. The panel and the console follow the site they run on (SITE_LAYOUT in core.js).
 - Reads meowdb item cards and the site's category lists into the hub.
 - Direct readers (December 2026), each posting declared fields and showing its last run in the panel:
@@ -92,3 +92,27 @@ Classes are chips (Warrior, Mage, Bowman, Thief and "Any class" for gear every c
 `need.js` adds `MSC.need(site)`: it asks the hub (`GET /api/need`, relayed by the worker) once, keeps the answer in `chrome.storage` until its `fresh_until` ends, then asks again with `?since=<stamp>` (the hub answers `{ same: true }` when nothing changed). The lookup has `skip(dataset, id)` (true only for static datasets: market datasets have no `fresh` list), `needs`, `list`, `have` and `line()`. If the hub cannot be reached nothing is skipped. Used by: the meowdb card job and card auto-save (skip cards the hub holds), the cozy detail/icon jobs and the Hunt icon upload (only icons the game files and hub lack), and the nexon reader (skips saved posts, except the newest sale posts that are edited in place). Each panel shows `hub has X, still needs Y`. Not tried in Chrome yet.
 
 **Date filter on the site's side (cozy sold rows).** The sightings read asks for `sort=last_at&dir=desc&within=<seconds since the hub's newest sale plus the 2 h overlap>` (at most 7 days), so an item that sold nothing new answers with an empty first page. Listings stay a whole snapshot.
+
+**Scheduled polling (hub `/api/source-state`).** Before a poll the cozy list poller and the meso.watch list read ask the hub for the source's state: they skip while `ok_now` is false, send `If-None-Match` / `If-Modified-Since` from the stored validators, report the status, validators, `changed` and `Retry-After` after the poll, and use the returned `interval_s` for the next one (cozy.markets). If the hub is off the fixed 30 min cadence, the 1.2 s gap and the 429 backoff apply as before. kerning.gg megaphone reads the open page only (no request of its own), so there is nothing to schedule there. The relay allow-list gained exactly `source-state` (GET and POST); no manifest permission changed.
+
+## Tabs and results
+One Hunt tab: 1 Which items (kind chips, classes, gender, type, level, name), 2 Stats it must have (multi-stat, all/any, upgrade slots), 3 Start hunt (window, sort, **Start hunt**, **Stop**, Filter again) with a live progress line (percent, items, time left) and the results table below. The old Stats and Results tabs are part of it; saved presets and stat rules are unchanged.
+
+| Tab | Purpose | Reads | Writes to the hub |
+| --- | --- | --- | --- |
+| Quick scan | tick catalogue items by type, name, price, missing, stale; scan them | cozy.markets listings | scans, price points |
+| Lists | saved filters and favourite lists: show or scan | the catalogue | scans |
+| Items | the catalogue: add by ID, URL, name or page; filter; tick; scan | item pages, listings | `/api/catalog`, scans |
+| Hunt | find listings with the wanted stats | item lists, listings, item details, icons | `/api/ingest`, price points, item detail, icons |
+| Prices, Item and crates, reader panes | meso.watch table, meowdb card and crates, nexon, g2g, kerning, ClassicRank | the page | their own hub routes |
+
+The tabs are views over shared state (catalogue, selection, prefs) and one request gate (`fetch.js`) with one pause/stop (`MSC.ctl`), so only one job reads at a time. Results go to the hub (SQLite) which serves the web apps; the extension keeps only the catalogue and its prefs in `chrome.storage.local`. The hunt table is rebuilt from the last scan or the hub.
+
+## One UI scale and the slider
+`feedback.js` holds `MSC.uiScale`: the scale (50 to 300 %, any whole percent) is stored once (`msc.scale`), applied as `--scale` on every surface (panel, dock, console drawer, banner; other tabs follow through `storage.onChanged`) and every length is `calc(N * var(--u))` with `--u: calc(1px * var(--scale))`. The drawer placement uses the same scale. The slider is drawn at a fixed pixel size (it does not scale while you drag it), uses pointer capture, reads the value from the track rectangle measured at drag start, previews the value and applies the scale on release (arrow keys, PageUp/PageDown, Home/End, wheel and the number box work; `aria-valuenow`). The panel keeps its top-left corner and is clamped into the window.
+
+## Feedback module
+`MSC.ui` (`feedback.js`): `progress(job, {done,total,label})` (the dock banner: bar, percent, rate, time left; moving bar plus elapsed time when the total is unknown), `finish`, `forget`, `busy(button, work, {label})` (disabled, spinner, "Saving…", restored), `flash(el)`, `toast(text, {undo})`, `scaleSlider`. Every action button of the panel runs through `busy`; an error status shows a **Retry** that repeats the same step; saves of the catalogue (debounced 600 ms, sent only when something changed, "Saving N items…" then a Saved toast) and prefs flash a confirmation without moving the layout. The pure helpers (`clampScale`, `valueFromPointer`, `keyValue`, `anchorClamp`, `progressInfo`, `progressText`, `fmtDuration`, `backendLabel`, `busyLabel`, `pageWindow`, `needRefresh`) are on `globalThis.MSCUiPure`, tested in `feedback.test.mjs`, and can be copied to the web apps, BWatcher and the tray.
+
+## Items tab speed
+Saved rows are drawn first and the hub is refreshed in the background; only the visible tab is drawn; the item list shows 60 rows with "Show more"; a tab not drawn yet shows a "Drawing the list" line first; the hub load yields between pages. Console lines (`perf: ...`) show the tab-ready time after each click, draws over 30 ms and page blocks over 120 ms.

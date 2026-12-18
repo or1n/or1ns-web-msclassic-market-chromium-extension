@@ -170,7 +170,7 @@
   const SITE_LAYOUT = [
     { id: "cozy", host: /(^|\.)cozy\.markets$/, label: "cozy.markets", gathers: "listings, stats and price history", use: "Free-market listings for MapleStory Classic items: scan them by category, keep the cheapest and the history.",
       readers: [{ key: "msc.cozy.poll.v1", label: "Public list reader (30 min)", sum: (s) => `${s.last?.pages ?? 0} page(s), ${s.last?.rows ?? 0} changed, ${s.last?.filed ?? 0} filed${s.error ? ", " + s.error : ""}` }],
-      tabs: [["quick", "Quick scan"], ["lists", "Lists"], ["items", "Items"], ["hunt", "Hunt"], ["stats", "Stats"], ["scan", "Results"]], tools: ["alerts", "gaps", "places"], logRe: /./, logOnly: false, hasPanel: true },
+      tabs: [["quick", "Quick scan"], ["lists", "Lists"], ["items", "Items"], ["hunt", "Hunt"]], tools: ["alerts", "gaps", "places"], logRe: /./, logOnly: false, hasPanel: true },
     { id: "meso", host: /(^|\.)meso\.watch$/, label: "meso.watch", gathers: "prices, sold lists and price history", use: "Price table and sold lists: whatever list you open is saved to the hub as you browse.",
       readers: [{ key: "msc.mesolist.v1", label: "World list reader", sum: (s) => `${s.world}: ${s.filed} of ${s.rows} items filed${s.unmatched ? ", " + s.unmatched + " not matched" : ""}` }],
       tabs: [["prices", "Prices"]], tools: ["alerts", "gaps"], logRe: /./, logOnly: false, hasPanel: true },
