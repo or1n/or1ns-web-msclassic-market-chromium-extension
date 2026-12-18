@@ -28,10 +28,15 @@
   Object.defineProperties(MSC, { statusBar: { get: () => statusBar, enumerable: true } });
 
   // sites that run without the market panel read what they need in their own part (g2g.js, kerning.js, nexon.js, ...)
-  const EXTRA_SITES = new Set(["kerning.gg", "www.g2g.com", "www.nexon.com"]);
+  // they get the panel (a status pane for their reader, see SITE_LAYOUT in core.js) but no jobs and no passive list reading
+  const EXTRA_SITES = new Set(["kerning.gg", "www.g2g.com", "www.nexon.com", "classicrank.com"]);
   let waited = 0;
   const startAll = () => {
-    if (EXTRA_SITES.has(location.hostname)) return;
+    if (EXTRA_SITES.has(location.hostname)) {
+      if (!MSC.initPanel && waited++ < 100) { setTimeout(startAll, 100); return; }
+      if (MSC.siteLayout?.hasPanel) initPanel();
+      return;
+    }
     if (!(MSC.initPanel && MSC.runJobFromHash) && waited++ < 100) { setTimeout(startAll, 100); return; }   // panel.js and jobs.js come at document_idle
     startSiteFeatures(); initPanel();
   };

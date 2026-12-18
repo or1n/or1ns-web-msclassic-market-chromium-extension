@@ -9,10 +9,18 @@
   const getJson = async (path) => { const r = await fetch(FEED + path, { credentials: "omit", cache: "no-store" }); if (!r.ok) throw new Error(`${path} answered ${r.status}`); return r.json(); };
   const linkedPosts = (html) => [...new Set([...String(html || "").matchAll(/general-post\/(\d+)/g)].map((m) => Number(m[1])))];
 
-  async function run() {
+  let running = false;
+  /** One reading. force = the "Read now" button: the 3-hour gate is cleared first. Returns the stored status the panel shows. */
+  async function run(force) {
+    if (running) return { running: true };
     const st = (await chrome.storage.local.get(KEY))[KEY] || { at: 0, seen: {} };
-    if (Date.now() - st.at < EVERY) return;
-    let news; try { news = await getJson("/news"); } catch (e) { log("warn", "nexon news list: " + e.message); return; }
+    if (force) st.at = 0;
+    if (Date.now() - st.at < EVERY) return st;
+    running = true;
+    try { return await readAll(st); } finally { running = false; }
+  }
+  async function readAll(st) {
+    let news; try { news = await getJson("/news"); } catch (e) { log("warn", "nexon news list: " + e.message); return st; }
     const mscw = news.filter((n) => n && n.isMSCW && Number.isInteger(n.id)).sort((a, b) => String(b.liveDate).localeCompare(String(a.liveDate)));
     const newestSales = new Set(mscw.filter((n) => n.category === "sale").slice(0, 3).map((n) => n.id));
     const todo = mscw.filter((n) => newestSales.has(n.id) || st.seen["news-" + n.id] !== n.liveDate).slice(0, 40);
@@ -34,8 +42,11 @@
       } catch (e) { failed++; log("warn", `nexon general post ${g}: ${e.message}`); }
     }
     if (!failed) st.at = Date.now();   // a failed run is tried again on the next page view
+    st.last = { at: Date.now(), posts: todo.length, links: links.size, filed, failed };
     await chrome.storage.local.set({ [KEY]: st });
     log(failed ? "warn" : "ok", `nexon.com: ${todo.length} Classic World posts and ${links.size} linked general posts read, ${filed} new or changed, ${failed} failed`);
+    return st;
   }
-  setTimeout(() => { run().catch((e) => log("warn", "nexon: " + e.message)); }, 4000);
+  if (MSC) Object.defineProperties(MSC, { nexonRun: { get: () => run, enumerable: true }, nexonKey: { get: () => KEY, enumerable: true } });
+  setTimeout(() => { run(false).catch((e) => log("warn", "nexon: " + e.message)); }, 4000);
 })();

@@ -19,7 +19,7 @@ Part of [or1n's web apps](https://github.com/or1n/or1ns-web-apps) · repo `or1ns
 ## What it does
 
 - Items and Hunt tabs: scan listings, presets, multi-stat hunt, history capture (sales and market snapshots).
-- Automatic capture: every page you open is saved when it opens and again whenever its content changes (a status banner at the top shows each step); "Capture + expand all" opens every collapsed part first, "Walk links" captures a whole section.
+- Reading, not saving pages: every site part reads only the fields the hub needs (prices, sold lists, listings, drop rates, megaphone medians, meso rates, worn counts, nexon.com news and crate posts) and sends them to the matching hub route. Whole pages are never saved. The panel and the console follow the site they run on (SITE_LAYOUT in core.js).
 - Reads meowdb item cards and the site's category lists into the hub.
 
 ## Run
@@ -55,7 +55,6 @@ Classes are chips (Warrior, Mage, Bowman, Thief and "Any class" for gear every c
 - Meowdb history runs try each item on its own and retry the failed ones once, so one failure no longer ends a run early.
 - Hunt: class and gender, kind and type, and level range and name each on their own row; tabs for Equips, Weapons, Scrolls, Cash shop, Crates, Use items and Scan all (the Crates tab takes a crate name).
 - Results are tables (one listing per row).
-- Capture messages do not replace a running job's progress in the dock.
 
 ## cozy.markets names (checked on the live site, December 2026)
 - Categories (`cat`): Equip, Use, Setup, Etc, Cash.

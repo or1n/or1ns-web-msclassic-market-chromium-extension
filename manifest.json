@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.40.24",
+  "version": "0.40.25",
   "description": "Scan cozy.markets items (24 h), keep categories and scan times, read meowdb item cards you open, and send everything to the local MSClassic hub. Reloads itself when its files change, and reads ClassicRank's fashion page (how many wear each Cash Shop item).",
   "permissions": [
     "storage",
@@ -90,7 +90,8 @@
         "https://cdn.meowdb.com/*",
         "https://kerning.gg/*",
         "https://www.g2g.com/*",
-        "https://www.nexon.com/maplestory/*"
+        "https://www.nexon.com/maplestory/*",
+        "https://classicrank.com/fashion*"
       ],
       "js": [
         "core.js",
@@ -100,6 +101,18 @@
         "banner.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://kerning.gg/*",
+        "https://www.g2g.com/*",
+        "https://www.nexon.com/maplestory/*",
+        "https://classicrank.com/fashion*"
+      ],
+      "js": [
+        "panel.js"
+      ],
+      "run_at": "document_idle"
     },
     {
       "matches": [
