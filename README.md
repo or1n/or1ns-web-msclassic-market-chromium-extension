@@ -18,7 +18,7 @@ Part of [or1n's web apps](https://github.com/or1n/or1ns-web-apps) · repo `or1ns
 
 ## What it does
 
-- Items and Hunt tabs: scan listings, presets, multi-stat hunt, history capture (sales and market snapshots).
+- Items and Hunt tabs: scan listings, presets, multi-stat hunt, sales and market history reads.
 - Reading, not saving pages: every site part reads only the fields the hub needs (prices, sold lists, listings, drop rates, megaphone medians, meso rates, worn counts, nexon.com news and crate posts) and sends them to the matching hub route. Whole pages are never saved. The panel and the console follow the site they run on (SITE_LAYOUT in core.js).
 - Reads meowdb item cards and the site's category lists into the hub.
 - Direct readers (December 2026), each posting declared fields and showing its last run in the panel:
@@ -32,7 +32,13 @@ Chrome: `chrome://extensions`, Developer mode, Load unpacked, pick this folder. 
 
 ## Built with
 
-Manifest V3, plain JavaScript.
+Manifest V3, plain JavaScript content scripts and one service worker (`background.js`), no build step and no libraries.
+- **Per-site panels**: `core.js` holds `SITE_LAYOUT`, so each site (cozy.markets, meso.watch, meowdb, kerning.gg, g2g, ClassicRank, nexon.com) shows only its own panel and readers (`site-*.js`, `kerning.js`, `g2g.js`, `classicrank.js`, `nexon.js`).
+- **Direct readers over page scraping**: the page's own JSON (meso.watch `list.json`, passed by `inject.js`), feed rows (kerning.gg) or the public API (cozy.markets, rate-limited) are read instead of the page text; each posts only declared fields to its hub route.
+- **Ask first, read less**: `need.js` asks `GET /api/need` (ETag, `since`) and skips ids the hub holds fresh or the game extract already covers.
+- **Cheap background work**: one worker relays hub calls (`relay.js` allow list), icons sync rarely and in bulk (40 per run, alarm `icon-batch`), timers pause in hidden tabs.
+- **Tests**: file and load-order checks run from the hub (`lib/extension-files.test.mjs`) via `node scripts/check.mjs`.
+- **Security**: permissions `storage` and `alarms` only plus the listed hosts; calls to the hub carry a device token (`X-Hub-Token`); no page text is ever saved or sent.
 
 ## Related repos
 
@@ -43,7 +49,7 @@ Manifest V3, plain JavaScript.
 
 ## Data and privacy
 
-This repo holds methods (code, algorithms, parsers, tests). Personal data (saved profiles, holdings, databases, raw captures of other sites) stays on the PC and is never committed.
+This repo holds methods (code, algorithms, parsers, tests). Personal data (saved profiles, holdings, databases, downloaded copies of other sites) stays on the PC and is never committed.
 
 ## Saving changes
 
