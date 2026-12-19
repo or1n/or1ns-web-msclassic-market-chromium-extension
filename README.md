@@ -21,76 +21,45 @@
 
 ![How the extension works](docs/diagrams/how-it-works.svg)
 
-### Screenshots
+<img src="docs/screenshots/01-panel.png" width="210" alt="The extension side panel">
 
 **Stack.** Chrome extension (Manifest V3): a content script per site reads public market pages, and a side panel shows the results. It posts only declared fields to the hub (port 8770). Pixel-art theme.
-
-#### Side panel
-
-The extension panel on a market page: scan status, lists and the Hunt view.
-
-<img src="docs/screenshots/01-panel.png" width="210" alt="Side panel">
-
-#### Console drawer with the live log
-
-The drawer under the panel with the live log of reads, retries and the hub's answers.
-
-<img src="docs/screenshots/02-console.png" width="216" alt="Console drawer with the live log">
-
-#### Dock header: status, log controls, text size
-
-The dock header: connection status, log controls and the text-size setting.
-
-<img src="docs/screenshots/06-dock.png" width="216" alt="Dock header: status, log controls, text size">
-
-#### Panel at 100 % scale
-
-The panel at normal size.
-
-<img src="docs/screenshots/07-scale-100.png" width="251" alt="Panel at 100 % scale">
-
-#### Panel at 150 % scale
-
-The same panel at 150 %, with the layout and the pixel text kept sharp.
-
-<img src="docs/screenshots/08-scale-150.png" width="316" alt="Panel at 150 % scale">
-
-#### Light theme
-
-The panel in the light theme.
-
-<img src="docs/screenshots/99-light.png" width="226" alt="Light theme">
-
-Dark theme, transparent PNG, one isolated element, rounded corners, tight crop; one light-theme shot per repo.
-
-![Quick scan tab](docs/screenshots/03-quick-scan.png)
-![Lists tab](docs/screenshots/04-lists.png)
-![Hunt tab](docs/screenshots/05-hunt.png)
 
 <!-- showcase:end -->
 
 ## Features
 
-### Panel tabs
-- Quick scan, Lists, Items and Hunt, each with a one-line purpose under the tab bar.
-- Quick scan: tick catalogue items by type, name, price, missing or stale, then scan them.
-- Items: add by ID, URL, name or page, filter, tick and scan.
-- Hunt: find listings with the stats you want, by class, kind, type, level and name.
+### Quick scan
+Tick catalogue items by type, name, price, missing or stale, then scan them.
+
+<img src="docs/screenshots/03-quick-scan.png" width="216" alt="Quick scan tab">
+
+### Lists
+Items you track: add by ID, URL, name or page, filter, tick and scan.
+
+<img src="docs/screenshots/04-lists.png" width="216" alt="Lists tab">
+
+### Hunt
+Find listings with the stats you want, by class, kind, type, level and name.
+
+<img src="docs/screenshots/05-hunt.png" width="216" alt="Hunt tab">
+
+### Dock: progress, results and log
+One dock with percent, items and time left; errors are kept and show in the log, with a Retry button, and a version line with a Refresh button that compares the extension with the hub.
+
+<img src="docs/screenshots/02-console.png" width="216" alt="Console drawer with the live log">
+
+<img src="docs/screenshots/06-dock.png" width="216" alt="Dock header">
 
 ### Reading the sites
-- Reads only the fields the hub needs and never saves whole pages.
-- Works on cozy.markets, meso.watch, meowdb, kerning.gg, g2g, ClassicRank and nexon.com, each with its own panel.
-- Polite polling: one request per 1.2 seconds, backoff on 429 and 503, and a poll at most every 30 minutes.
-- Sends only what is newer than the hub already holds.
+Reads only the fields the hub needs and never saves whole pages. Works on cozy.markets, meso.watch, meowdb, kerning.gg, g2g, ClassicRank and nexon.com, each with its own panel. Polite polling: one request per 1.2 seconds, backoff on 429 and 503, a poll at most every 30 minutes, and only what is newer than the hub already holds.
 
-### Progress and feedback
-- One dock with progress, results and a log.
-- Progress shows percent, items and time left; errors are kept and show in the log, with a Retry button.
-- Version line with a Refresh button that compares the extension with the hub.
+### UI scale
+One slider from 50 to 300 percent that applies to every surface.
 
-### Look
-- One UI scale slider from 50 to 300 percent that applies to every surface.
-- Light theme.
+<img src="docs/screenshots/07-scale-100.png" width="251" alt="Panel at 100 % scale">
+
+<img src="docs/screenshots/08-scale-150.png" width="316" alt="Panel at 150 % scale">
 
 <!-- credits:begin -->
 
