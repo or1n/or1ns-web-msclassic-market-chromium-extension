@@ -23,10 +23,13 @@
 
 ### Screenshots
 
-| Screenshot (planned) | File | What it shows |
+| Screenshot | File | What it shows |
 | --- | --- | --- |
 | 01-panel | `docs/screenshots/01-panel.png` | Side panel |
-| 02-console | `docs/screenshots/02-console.png` | Console and progress |
+| 02-console | `docs/screenshots/02-console.png` | Console drawer with the live log |
+| 06-dock | `docs/screenshots/06-dock.png` | Dock header: status, log controls, text size |
+| 07-scale-100 | `docs/screenshots/07-scale-100.png` | Panel at 100 % scale |
+| 08-scale-150 | `docs/screenshots/08-scale-150.png` | Panel at 150 % scale |
 | 99-light | `docs/screenshots/99-light.png` | Light theme |
 
 Dark theme, transparent PNG, one isolated element, rounded corners, tight crop; one light-theme shot per repo.
@@ -34,12 +37,12 @@ Dark theme, transparent PNG, one isolated element, rounded corners, tight crop; 
 ![Quick scan tab](docs/screenshots/03-quick-scan.png)
 ![Lists tab](docs/screenshots/04-lists.png)
 ![Hunt tab](docs/screenshots/05-hunt.png)
+![Console drawer](docs/screenshots/02-console.png)
+![Dock](docs/screenshots/06-dock.png)
+![Scale 100 percent](docs/screenshots/07-scale-100.png)
+![Scale 150 percent](docs/screenshots/08-scale-150.png)
+![Light theme](docs/screenshots/99-light.png)
 
-<!-- screenshot slot: uncomment when the files exist
-![01-panel.png](docs/screenshots/01-panel.png)
-![02-console.png](docs/screenshots/02-console.png)
-![99-light.png](docs/screenshots/99-light.png)
--->
 
 <!-- showcase:end -->
 
