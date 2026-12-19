@@ -69,6 +69,29 @@ Dark theme, transparent PNG, one isolated element, rounded corners, tight crop; 
 
 <!-- showcase:end -->
 
+## Features
+
+### Panel tabs
+- Quick scan, Lists, Items and Hunt, each with a one-line purpose under the tab bar.
+- Quick scan: tick catalogue items by type, name, price, missing or stale, then scan them.
+- Items: add by ID, URL, name or page, filter, tick and scan.
+- Hunt: find listings with the stats you want, by class, kind, type, level and name.
+
+### Reading the sites
+- Reads only the fields the hub needs and never saves whole pages.
+- Works on cozy.markets, meso.watch, meowdb, kerning.gg, g2g, ClassicRank and nexon.com, each with its own panel.
+- Polite polling: one request per 1.2 seconds, backoff on 429 and 503, and a poll at most every 30 minutes.
+- Sends only what is newer than the hub already holds.
+
+### Progress and feedback
+- One dock with progress, results and a log.
+- Progress shows percent, items and time left; errors are kept and show in the log, with a Retry button.
+- Version line with a Refresh button that compares the extension with the hub.
+
+### Look
+- One UI scale slider from 50 to 300 percent that applies to every surface.
+- Light theme.
+
 <!-- credits:begin -->
 
 ## Thanks and credits
