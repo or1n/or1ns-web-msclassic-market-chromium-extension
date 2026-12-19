@@ -23,30 +23,54 @@
 
 ### Screenshots
 
-| Screenshot | File | What it shows |
-| --- | --- | --- |
-| 01-panel | `docs/screenshots/01-panel.png` | Side panel |
-| 02-console | `docs/screenshots/02-console.png` | Console drawer with the live log |
-| 06-dock | `docs/screenshots/06-dock.png` | Dock header: status, log controls, text size |
-| 07-scale-100 | `docs/screenshots/07-scale-100.png` | Panel at 100 % scale |
-| 08-scale-150 | `docs/screenshots/08-scale-150.png` | Panel at 150 % scale |
-| 99-light | `docs/screenshots/99-light.png` | Light theme |
+**Stack.** Chrome extension (Manifest V3): a content script per site reads public market pages, and a side panel shows the results. It posts only declared fields to the hub (port 8770). Pixel-art theme.
+
+#### Side panel
+
+The extension panel on a market page: scan status, lists and the Hunt view.
+
+<img src="docs/screenshots/01-panel.png" width="210" alt="Side panel">
+
+#### Console drawer with the live log
+
+The drawer under the panel with the live log of reads, retries and the hub's answers.
+
+<img src="docs/screenshots/02-console.png" width="216" alt="Console drawer with the live log">
+
+#### Dock header: status, log controls, text size
+
+The dock header: connection status, log controls and the text-size setting.
+
+<img src="docs/screenshots/06-dock.png" width="216" alt="Dock header: status, log controls, text size">
+
+#### Panel at 100 % scale
+
+The panel at normal size.
+
+<img src="docs/screenshots/07-scale-100.png" width="251" alt="Panel at 100 % scale">
+
+#### Panel at 150 % scale
+
+The same panel at 150 %, with the layout and the pixel text kept sharp.
+
+<img src="docs/screenshots/08-scale-150.png" width="316" alt="Panel at 150 % scale">
+
+#### Light theme
+
+The panel in the light theme.
+
+<img src="docs/screenshots/99-light.png" width="226" alt="Light theme">
 
 Dark theme, transparent PNG, one isolated element, rounded corners, tight crop; one light-theme shot per repo.
-![Items tab](docs/screenshots/01-panel.png)
+
 ![Quick scan tab](docs/screenshots/03-quick-scan.png)
 ![Lists tab](docs/screenshots/04-lists.png)
 ![Hunt tab](docs/screenshots/05-hunt.png)
-![Console drawer](docs/screenshots/02-console.png)
-![Dock](docs/screenshots/06-dock.png)
-![Scale 100 percent](docs/screenshots/07-scale-100.png)
-![Scale 150 percent](docs/screenshots/08-scale-150.png)
-![Light theme](docs/screenshots/99-light.png)
-
 
 <!-- showcase:end -->
 
 <!-- credits:begin -->
+
 ## Thanks and credits
 
 MapleStory and all its art, sprites, icons and game data are by Nexon (originally Wizet). The game art and data used here were extracted from the MapleStory Classic client at `C:/Nexon/Library/maplestorycw` (client version 779, extracted 13 Dec 2026), with our own extractor, `msclassic/apps/hub/tools/wz` (a PKG1 `.wz` reader and an encrypted `.ms` pack reader; `ms-file.mjs` is ported from [WzComparerR2](https://github.com/Kagamia/WzComparerR2), MIT), by or1n. Used non-commercially; all rights belong to Nexon.
