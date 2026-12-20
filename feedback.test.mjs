@@ -76,7 +76,7 @@ test("source: every surface uses the one scale variable and no innerHTML", () =>
   for (const c of m.content_scripts.filter((x) => x.js.includes("console.js"))) assert.ok(c.js.indexOf("feedback.js") > c.js.indexOf("core.js") && c.js.indexOf("feedback.js") < c.js.indexOf("console.js"), c.matches.join(","));
 });
 test("hunt: one Hunt tab holds items, stats, the Start hunt button and the results", () => {
-  const p = readFileSync(join(dir, "panel.js"), "utf8");
+  const p = readFileSync(join(dir, "panel-view.js"), "utf8");
   const hunt = p.slice(p.indexOf("data-pane=\"hunt\""), p.indexOf("data-pane=\"prices\""));
   for (const id of ["hJobs", "hStats", "hAddStat", "hGo", "hStop", "hResults", "hProg", "hStatus"]) assert.ok(hunt.includes(`id="${id}"`), id);
   assert.doesNotMatch(p, /data-pane="(stats|scan)"/);

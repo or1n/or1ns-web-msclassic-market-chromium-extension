@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.40.47",
+  "version": "0.40.48",
   "description": "Scan cozy.markets items (24 h), keep categories and scan times, read meowdb item cards you open, and send everything to the local MSClassic hub. Reloads itself when its files change, and reads ClassicRank's fashion page (how many wear each Cash Shop item).",
   "permissions": [
     "storage",
@@ -53,6 +53,10 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "panel-view.js",
+        "panel-scan.js",
+        "panel-hunt.js",
+        "panel-quick.js",
         "panel.js",
         "jobs.js",
         "cozy-pages.js"
@@ -83,6 +87,10 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "panel-view.js",
+        "panel-scan.js",
+        "panel-hunt.js",
+        "panel-quick.js",
         "panel.js",
         "jobs.js"
       ],
@@ -112,6 +120,10 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "panel-view.js",
+        "panel-scan.js",
+        "panel-hunt.js",
+        "panel-quick.js",
         "panel.js",
         "jobs.js"
       ],
@@ -154,6 +166,10 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "panel-view.js",
+        "panel-scan.js",
+        "panel-hunt.js",
+        "panel-quick.js",
         "panel.js",
         "ids.js",
         "kerning.js"
@@ -182,6 +198,10 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "panel-view.js",
+        "panel-scan.js",
+        "panel-hunt.js",
+        "panel-quick.js",
         "panel.js",
         "g2g.js"
       ],
@@ -209,6 +229,10 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "panel-view.js",
+        "panel-scan.js",
+        "panel-hunt.js",
+        "panel-quick.js",
         "panel.js",
         "nexon.js"
       ],
@@ -236,6 +260,10 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "panel-view.js",
+        "panel-scan.js",
+        "panel-hunt.js",
+        "panel-quick.js",
         "panel.js",
         "classicrank.js"
       ],
