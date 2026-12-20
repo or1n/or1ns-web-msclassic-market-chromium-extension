@@ -118,10 +118,19 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   chrome.tabs.update(sender.tab.id, { pinned: !!msg.on, autoDiscardable: !msg.on }).catch(() => {});
 });
 
+// The dock's style sheet (console.css): a content script cannot read an extension file that is not web accessible, so the worker reads it (only this one file)
+// and the page adopts it as a constructed stylesheet.
+chrome.runtime.onMessage.addListener((msg, sender, send) => {
+  if (!msg || msg.type !== "msc-css" || sender.id !== chrome.runtime.id) return;
+  if (msg.name !== "console.css") { send({ css: null }); return; }
+  fetch(chrome.runtime.getURL("console.css")).then((r) => r.text()).then((css) => send({ css }), () => send({ css: null }));
+  return true;
+});
+
 // The hub relay forwards only what the content scripts really send: these paths and methods, from this extension, with a size cap.
 const RELAY = {
   GET: /^\/api\/(game\/status|alerts|data-gaps|extension\/build|need|items|items\/\d+|hunt-stats|prefs|jobs\/[\w-]+|ledger\/plan|crate-queue|pace|meso-prices|megaphone|source-state)(\?[^#]*)?$/,
-  POST: /^\/api\/(game\/extract|catalog|ingest|item-detail|item-places|items\/relink|market-snapshot|meowdb\/api-capture|meowdb\/card|mesowatch\/item|mesowatch\/sold|mesowatch\/list|nexon\/post|ledger\/capture|price-points|rate-limits|sales|icons\/\d+|jobs\/[\w-]+|crate-queue|ext-log|pace|listing-flags|source-state)$/,
+  POST: /^\/api\/(game\/extract|catalog|ingest|item-detail|item-places|items\/relink|market-snapshot|meowdb\/api-capture|meowdb\/card|mesowatch\/item|mesowatch\/sold|mesowatch\/list|nexon\/post|ledger\/capture|ledger\/snapshot|site\/item-sources|site\/item-history|site\/deals|site\/shop|site\/pulse|price-points|rate-limits|sales|icons\/\d+|jobs\/[\w-]+|crate-queue|ext-log|pace|listing-flags|source-state)$/,
   POST_OTHER: /^\/api\/(classicrank\/page|external-ids|meso-prices|megaphone|megaphone\/feed)$/,   // classicrank.js, ids.js, g2g.js, kerning.js
 };
 RELAY.POST = new RegExp(RELAY.POST.source.slice(0, -1) + "|" + RELAY.POST_OTHER.source.slice(1));

@@ -69,7 +69,7 @@ test("paging and cache: draw 60 rows at a time; refresh a cache older than a min
 test("source: every surface uses the one scale variable and no innerHTML", () => {
   for (const f of ["feedback.js", "panel.js", "console.js"]) assert.doesNotMatch(readFileSync(join(dir, f), "utf8"), /\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=/, f);
   const con = readFileSync(join(dir, "console.js"), "utf8");
-  assert.match(con, /--u:calc\(1px \* var\(--scale,1\)\)/);   // the dock defines --u like the panel
+  assert.match(readFileSync(join(dir, "console.css"), "utf8"), /--u:calc\(1px \* var\(--scale,1\)\)/);   // the dock defines --u like the panel
   assert.match(con, /MSC\.uiScale\?\.register\(bannerHost\)/);
   assert.match(con, /220 \* S/);                                // the drawer placement uses the same scale
   const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));

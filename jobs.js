@@ -15,10 +15,24 @@
   const fullHistory = (...a) => MSC.fullHistory(...a);
   const itemDetail = (...a) => MSC.itemDetail(...a);
   const listItems = (...a) => MSC.listItems(...a);
-  async function postJob(id, body) { try { await sendToHub(`/api/jobs/${id}`, body); } catch { /* hub off: the page still works */ } }
+  // the hub answers every report with the job and its queue state: a Stop pressed on the hub's Jobs page arrives here (stop_requested) with the next report
+  async function postJob(id, body) {
+    try {
+      const r = await sendToHub(`/api/jobs/${id}`, body);
+      if (r?.job?.stop_requested && !ctl.stopped) { ctl.stopped = true; ctl.paused = false; log("warn", `job ${id}: stop asked on the hub, stopping and keeping what was read`); }
+      return r?.job ?? null;
+    } catch { return null; /* hub off: the page still works */ }
+  }
+  let running = false;   // one job at a time in this tab
+  // a retry the hub scheduled for this site (its back-off is over): claimed here, so two open tabs never run it twice
+  async function claimRetry() {
+    if (running) return;
+    try { const r = await sendToHub("/api/jobs/next", { host: location.hostname }); if (r?.job) { log("info", `retrying job ${r.job.id} (try ${r.job.attempts} of ${r.job.max_attempts})`); runJob(r.job); } } catch { /* hub off */ }
+  }
 
   async function runJob(job) {
     const p = job.params || {};
+    running = true;
     ctl.paused = false; ctl.stopped = false; MSC.jobBanner = true;
     openConsole(true); log("info", `job ${job.id} (${job.kind}) started`);
     const awake = (on) => { try { chrome.runtime.sendMessage({ type: "msc-keep-awake", on }); } catch { /* old browser */ } };
@@ -32,6 +46,29 @@
     };
     MSC.JOB_SAY = (t) => postJob(job.id, { progress: t });
     await postJob(job.id, { status: "running", progress: "started" });
+  // Scans the listings of cozy.markets item ids, one page at a time, and files them with the hub (items-scan and scroll-data).
+  const scanIds = async (ids) => {
+    const windowSec = Number(p.window_seconds) || WINDOW_SECONDS;
+    const items = [];
+    let n = 0;
+    const failed = [];
+    await pool(ids, 1, async (id) => {   // one page at a time: the pace decides the speed
+      if (await checkpoint()) return;
+      try {
+        // the hub's own numbers (5,000,000 and up) are no cozy.markets page: find the real id with the site's search first
+        let cid = id >= 5000000 ? await cozyIdFor(id) : id, page;
+        if (!cid) throw new Error("not on cozy.markets (its search has no item with this name)");
+        try { page = await fetchItemPage(cid); }
+        catch (e) { if (!/HTTP 404/.test(e.message)) throw e; const alt = await cozyIdFor(id); if (!alt || alt === cid) throw e; cid = alt; page = await fetchItemPage(cid); }
+        const rows = await captureListings(cid, () => {}, windowSec, Number(p.max_pages) || MAX_PAGES);
+        items.push({ ...page, listings_window: "scan", captured_listings: rows.length, listings: rows });
+        progress(`scanned ${++n} of ${ids.length}: ${page.item_name}`);
+      } catch (err) { failed.push(id); progress(`skipped item ${id} (${err.message}); ${++n} of ${ids.length}`); }
+    });
+    await sendToHub("/api/ingest", { format: "msclassic-market-v3", source: "cozy.markets", window: windowSec >= 86400 ? `${windowSec / 3600} hours` : `${windowSec / 60} min`, window_seconds: windowSec, captured_at: new Date().toISOString(), items });
+    const result = { rate_limited: rateLimit.hits, count: items.length, listings: items.reduce((a, b) => a + b.listings.length, 0), skipped: typeof failed !== "undefined" ? failed : [] };
+    return result;
+  };
     try {
       let result;
       if (job.kind === "list-prices") {
@@ -55,25 +92,7 @@
         // every selected item is scanned (market data is never skipped); only_missing no longer drops anything
         // items asked for by name (e.g. a scroll the hub has never seen): the site's search gives their ids
         for (const nm of (p.names || []).filter(Boolean)) { if (await checkpoint()) break; const id = await findByName(nm.name || nm, nm.cat || "Use"); if (id && !ids.includes(id)) ids.push(id); }
-        const windowSec = Number(p.window_seconds) || WINDOW_SECONDS;
-        const items = [];
-        let n = 0;
-        const failed = [];
-        await pool(ids, 1, async (id) => {   // one page at a time: the pace decides the speed
-          if (await checkpoint()) return;
-          try {
-            // the hub's own numbers (5,000,000 and up) are no cozy.markets page: find the real id with the site's search first
-            let cid = id >= 5000000 ? await cozyIdFor(id) : id, page;
-            if (!cid) throw new Error("not on cozy.markets (its search has no item with this name)");
-            try { page = await fetchItemPage(cid); }
-            catch (e) { if (!/HTTP 404/.test(e.message)) throw e; const alt = await cozyIdFor(id); if (!alt || alt === cid) throw e; cid = alt; page = await fetchItemPage(cid); }
-            const rows = await captureListings(cid, () => {}, windowSec, Number(p.max_pages) || MAX_PAGES);
-            items.push({ ...page, listings_window: "scan", captured_listings: rows.length, listings: rows });
-            progress(`scanned ${++n} of ${ids.length}: ${page.item_name}`);
-          } catch (err) { failed.push(id); progress(`skipped item ${id} (${err.message}); ${++n} of ${ids.length}`); }
-        });
-        await sendToHub("/api/ingest", { format: "msclassic-market-v3", source: "cozy.markets", window: windowSec >= 86400 ? `${windowSec / 3600} hours` : `${windowSec / 60} min`, window_seconds: windowSec, captured_at: new Date().toISOString(), items });
-        result = { rate_limited: rateLimit.hits, count: items.length, listings: items.reduce((a, b) => a + b.listings.length, 0), skipped: typeof failed !== "undefined" ? failed : [] };
+        result = await scanIds(ids);
       } else if (job.kind === "cozy-history") {
         // Per item: the all-time market numbers (ever listed, ever sold, medians, volume) and the sales of the last 7 days with their stats.
         // Two at a time, paced by the gate; one item failing never stops the rest.
@@ -88,25 +107,40 @@
         result = { count: ids.length - failed.length, sales, failed: failed.slice(0, 50), rate_limited: rateLimit.hits };
       } else if (job.kind === "equip-db") {
         // Every equipment item up to a level, per sub category (Claw, Hat, ...): prices, base stats with ranges, icons.
+        // Options (hub Data page or the panel): subs, jobs, min_level, max_level, resume (default on: a retried job carries on from its checkpoint),
+        // only_missing (read the item details only of items the hub has no stats for yet).
         const subs = p.subs && p.subs.length ? p.subs : ["Claw", "Gloves", "Cape", "Earring", "Hat", "Top", "Bottom", "Overall", "Shoes"];
         const jobs = p.jobs && p.jobs.length ? p.jobs : ["Thief", "Any"];
-        const maxLevel = Number(p.max_level) || 60;
-        const found = new Map();
+        const maxLevel = Number(p.max_level) || 60, minLevel = Number(p.min_level) || 0;
+        const st = p.resume === false || !job.state ? {} : job.state;
+        const listsDone = new Set(Array.isArray(st.lists_done) ? st.lists_done : []);
+        const found = new Map((Array.isArray(st.found) ? st.found : []).map((i) => [Number(i), { id: Number(i) }]));
+        const save = (extra = {}) => postJob(job.id, { checkpoint: { lists_done: [...listsDone], found: [...found.keys()], ...extra } });
+        if (listsDone.size) progress(`resuming: ${listsDone.size} list(s) and ${found.size} item(s) were already read`);
+        let li = 0;
         for (const sub of subs) for (const j of jobs) {
-          progress(`list ${sub} / ${j}`);
-          const rows = (await listItems({ cat: "Equip", job: j, sub, sort: "level" })).filter((r) => r.lvl == null || r.lvl <= maxLevel);
+          const key = `${sub}/${j}`; li++;
+          if (listsDone.has(key)) continue;
+          if (await checkpoint()) break;
+          progress(`list ${key} (${li} of ${subs.length * jobs.length})`);
+          const rows = (await listItems({ cat: "Equip", job: j, sub, sort: "level" })).filter((r) => r.lvl == null || (r.lvl <= maxLevel && r.lvl >= minLevel));
           const stamp = new Date().toISOString();
           await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: stamp, job_id: job.id, context: { category: "Equip", sub, job: j, url: p.url ?? null, complete: true }, points: rows.map((r) => toPoint(r)) });
           for (const r of rows) found.set(r.id, r);
+          listsDone.add(key); await save();
         }
-        const ids = [...found.keys()];
-        let n = 0;
-        await pool(ids, 4, async (id) => {
+        let ids = [...found.keys()].sort((x, y) => x - y);
+        if (p.only_missing && ids.length) { try { const m = await sendToHub("/api/jobs/missing-detail", { ids }); if (Array.isArray(m?.ids)) { progress(`${ids.length - m.ids.length} of ${ids.length} items already have their details: skipped`); ids = m.ids; } } catch { /* the hub cannot tell: read them all */ } }
+        const from = p.only_missing || p.resume === false ? 0 : Math.min(ids.length, Number(st.details_from) || 0);
+        let n = from;
+        await pool(ids.slice(from), 4, async (id) => {
           if (await checkpoint()) return;
           try { await sendToHub("/api/item-detail", await itemDetail(id)); } catch { /* next run retries */ }
-          progress(`details ${++n} of ${ids.length}`);
+          n++; progress(`details ${n} of ${ids.length}`);
+          if (n % 25 === 0) save({ details_from: Math.max(0, n - 4) });   // four ran at once: redo the last four
         });
-        try {
+        if (!ctl.stopped) await save({ details_from: ids.length });
+        if (!ctl.stopped) try {
           const missing = new Set((await MSC.need("cozy.markets")).list("icons").map((e) => e[0]));   // game-file icons are never fetched
           for (const id of ids.filter((i) => missing.has(i))) {
             try {
@@ -116,7 +150,32 @@
             } catch { /* icon is optional */ }
           }
         } catch { /* icons optional */ }
-        result = { count: ids.length, subs, jobs, max_level: maxLevel };
+        result = { count: ids.length, subs, jobs, max_level: maxLevel, min_level: minLevel, only_missing: !!p.only_missing, resumed_lists: listsDone.size };
+      } else if (job.kind === "nx-snapshot") {
+        // The Cash shop in one pass (every page of the site's list): usual prices to the hub, then today's NX Ledger snapshot from them.
+        if (location.hostname !== "cozy.markets") throw new Error("open this job on cozy.markets");
+        progress("reading the Cash shop list");
+        const rows = await listItems({ cat: "Cash" }, (t) => progress(t));
+        const stamp = new Date().toISOString();
+        await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: stamp, job_id: job.id, context: { category: "Cash", sub: null, job: null, crate: null, url: p.url ?? null, complete: true }, points: rows.map((r) => toPoint(r)) });
+        const snap = await sendToHub("/api/ledger/snapshot", {});
+        result = { count: rows.length, day: snap?.day ?? null, ledger_days_added: snap?.added ?? 0, captured_at: stamp };
+      } else if (job.kind === "scroll-data") {
+        // Scrolls for the Scroll Lab: every scroll of the site's list (usual price, listed, sold), then the live listings of the most traded ones.
+        if (location.hostname !== "cozy.markets") throw new Error("open this job on cozy.markets");
+        const params = { cat: "Use", sub: "Scroll", ...(p.job ? { job: String(p.job) } : {}) };
+        progress("reading the scroll list");
+        let rows = await listItems(params, (t) => progress(t));
+        const stamp = new Date().toISOString();
+        await sendToHub("/api/price-points", { source: "cozy.markets", captured_at: stamp, job_id: job.id, context: { category: "Use", sub: "Scroll", job: params.job ?? null, url: p.url ?? null, complete: true }, points: rows.map((r) => toPoint(r)) });
+        result = { count: rows.length, listed_scrolls: rows.length };
+        if (p.scan !== false && !ctl.stopped) {
+          const like = (Array.isArray(p.name_like) ? p.name_like : p.name_like ? [p.name_like] : []).map((x) => String(x).toLowerCase()).filter(Boolean);
+          if (like.length) rows = rows.filter((r) => like.some((x) => String(r.name || "").toLowerCase().includes(x)));
+          const pick = rows.sort((x, y) => (y.count || 0) - (x.count || 0)).slice(0, Math.max(1, Math.min(200, Number(p.max_items) || 40))).map((r) => r.id);
+          progress(`scanning the listings of ${pick.length} scrolls`);
+          result = { ...result, ...(await scanIds(pick)) };
+        }
       } else if (job.kind === "nx-history") {
         // NX Ledger backfill (ROADMAP D4): per Cash item, the site's own daily aggregates (one call with days=365), only the days the hub still lacks.
         if (location.hostname !== "cozy.markets") throw new Error("open this job on cozy.markets");
@@ -213,18 +272,23 @@
         throw Object.assign(new Error(`this extension is older than the hub and does not know the job "${job.kind}": reload the extension (one click) and try again in a minute`), { needsReload: true });
       }
       if (ctl.stopped) result = { ...result, stopped: true };
-      MSC.jobBanner = false; awake(false);
+      MSC.jobBanner = false; awake(false); running = false;
       log("ok", `job ${job.id} finished${ctl.stopped ? " (stopped, data kept)" : ""}: ${JSON.stringify(result).slice(0, 200)}`);
       await postJob(job.id, { status: "done", progress: ctl.stopped ? "stopped (data kept)" : "done", result });
       const back = job.return_url;
       let cancelled = false;
       const go = () => { if (cancelled || !back) return; try { chrome.runtime.sendMessage({ type: "msc-close-tab", back }); } catch { location.href = back; } };   // the worker closes this tab when the asking page is open elsewhere, else brings this tab back to it
-      banner(`MSClassic: saved ${result.count} items to the hub.${back ? " Going back…" : ""}`, { kind: "ok", actions: back ? [{ label: "Stay here", run: () => { cancelled = true; banner(`MSClassic: saved ${result.count} items to the hub.`, { kind: "ok" }); } }, { label: "Back now", run: go }] : [] });
+      banner(`MSClassic: saved ${result.count ?? 0} items to the hub.${back ? " Going back…" : ""}`, { kind: "ok", actions: back ? [{ label: "Stay here", run: () => { cancelled = true; banner(`MSClassic: saved ${result.count ?? 0} items to the hub.`, { kind: "ok" }); } }, { label: "Back now", run: go }] : [] });
       if (back) setTimeout(go, 3500);
     } catch (err) {
-      MSC.jobBanner = false; awake(false);
+      MSC.jobBanner = false; awake(false); running = false;
       log("error", `job ${job.id} failed: ${err.message}`);
-      await postJob(job.id, { status: "failed", progress: "failed", result: { error: err.message } });
+      const after = await postJob(job.id, { status: "failed", progress: "failed", result: { error: err.message } });
+      if (after && after.status === "pending" && after.retry_in_s != null) {   // the hub scheduled a retry: this tab runs it when the back-off is over
+        banner(`MSClassic: the job stopped (${err.message}). Trying again in ${after.retry_in_s} s (try ${after.attempts + 1} of ${after.max_attempts}).`, { kind: "bad" });
+        setTimeout(claimRetry, (after.retry_in_s + 2) * 1000);
+        return;
+      }
       banner(`MSClassic: the job stopped (${err.message})`, { kind: "bad" });
       // D1: an extension older than the hub offers to reload itself (the worker does it; the page then needs a refresh)
       if (err.needsReload && confirm("MSClassic: this extension is older than the hub and does not know this job.\n\nReload the extension now? Then wait a minute and start the job again.")) { try { chrome.runtime.sendMessage({ type: "msc-reload" }); } catch { /* the worker is gone: reload it at chrome://extensions */ } }
@@ -234,7 +298,7 @@
   // A page opened by an app carries #msc-job=<id>; run that job once.
   async function runJobFromHash() {
     const m = /msc-job=([0-9a-f]{10})/.exec(location.hash) || /msc-job=([0-9a-f]{10})/.exec(sessionStorage.getItem("msc.job") || "");
-    if (!m) return;
+    if (!m) { setTimeout(claimRetry, 5000); return; }   // no job asked for: a retry that is due for this site may run
     log("info", `job address found (#msc-job=${m[1]}), asking the hub for it…`);
     try { sessionStorage.setItem("msc.job", `msc-job=${m[1]}`); } catch { /* storage blocked */ }
     let job;
@@ -245,7 +309,7 @@
       job.params = { ...job.params, offset: (job.params.offset || 0) + skip, ids: (job.params.ids || []).slice(skip) };
       log("info", `job ${job.id} was cut off at ${done}: carrying on`); await sleep(800); runJob(job); return;
     }
-    if (!job || job.status !== "pending") { log("warn", `job ${m[1]} is ${job ? job.status : "unknown to the hub"}: nothing to run`); return; }
+    if (!job || job.status !== "pending") { log("warn", `job ${m[1]} is ${job ? job.status : "unknown to the hub"}: nothing to run`); setTimeout(claimRetry, 5000); return; }
     // wait for the page's own script to settle, then run (the site is a single-page app)
     await sleep(800);
     runJob(job);

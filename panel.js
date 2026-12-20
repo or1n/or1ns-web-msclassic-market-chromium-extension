@@ -253,8 +253,8 @@
                   <button id="add" class="primary">Add</button>
                 </div>
                 <div class="row">
-                  <button id="pageAdd" title="Add every item link on this page">+ Items on this page</button>
-                  <button id="listAll" title="Walk every page of this list (pager) and add all items with their usual price">Add whole list</button>
+                  <button id="pageAdd" title="Add the items of this list page (read through the site's list data, with names and usual prices)">+ Items on this page</button>
+                  <button id="listAll" title="Read every page of this list through the site's list data and add all items with their usual price">Scan all pages</button>
                   <span class="meta" id="pageCount"></span>
                 </div>
               </div>
@@ -722,35 +722,66 @@
     });
     $("#q").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#add").click(); });
 
+    // Rows of the site's own list data (id, name, fm = usual price) become catalog items; an item already in the list only gets a fresher usual price.
+    function addRows(rows, { cash = false, crate = "" } = {}) {
+      let added = 0;
+      for (const r of rows) {
+        const id = Number(r.id); if (!id) continue;
+        let it = catalog.find((c) => c.id === id);
+        if (!it) { it = newItem({ id, name: r.name || `Item ${id}`, category: cash ? "Cash" : undefined }); catalog.push(it); added++; }
+        if (r.fm != null && Number.isFinite(Number(r.fm))) it.usual = Number(r.fm);
+        if (crate) it.crate = crate;
+      }
+      return added;
+    }
+    // "+ Items on this page": the rows of the list page you are looking at, asked from the list API (page and size as the page shows them); the links on the page are the fallback.
     onClick("#pageAdd", "Adding", async () => {
-      const items = itemsOnThisPage();
-      if (!items.length) return status("No item links on this page.", "warn");
-      const n = await addIds(items.map((x) => x.id));
-      status(`Added ${n} new item(s) from this page (${items.length} links found).`, n ? "ok" : "");
+      const dom = itemsOnThisPage(), params = MSC.listParams();
+      let rows = null;
+      if (params.cat) {
+        try {
+          const page = Math.max(1, Number(new URL(location.href).searchParams.get("page")) || 1), size = Math.max(1, Math.min(100, dom.length || 100));
+          rows = (await MSC.getJson(`/api/items?${new URLSearchParams({ ...params, page: String(page), size: String(size) })}`)).rows || [];
+        } catch (e) { log("warn", `list data not read (${e.message}): using the item links on this page`); }
+      }
+      if (rows && rows.length) {
+        const n = addRows(rows, { cash: /cash/i.test(params.cat), crate: params.crate || "" });
+        await save(); render();
+        if (n) MSC.ui.toast(`Added ${n} item${n === 1 ? "" : "s"} to the list`);
+        return status(`Added ${n} new item(s) from this page (${rows.length} in the list data, with names and usual prices).`, n ? "ok" : "");
+      }
+      if (!dom.length) return status("No item links on this page.", "warn");
+      const n = await addIds(dom.map((x) => x.id));
+      status(`Added ${n} new item(s) from this page (${dom.length} links found).`, n ? "ok" : "");
     });
 
+    // "Scan all pages": every page of this list through the list API (one request per 100 items, paced by the site gate), no page per item.
     onClick("#listAll", "Reading the list", async () => {
-      const u = new URL(location.href);
-      const cat = u.searchParams.get("cat") || "";
-      const crate = u.searchParams.get("crate") || "";
+      const params = MSC.listParams();
+      const cat = params.cat || "", crate = params.crate || "";
       setBusy(true);
       try {
+        if (cat) {
+          const rows = await listItems(params, (t) => status(t));
+          const n = addRows(rows, { cash: /cash/i.test(cat), crate });
+          await save(); render();
+          return status(`Done: ${rows.length} items from this list (${n} new)${crate ? " (crate " + crate + ")" : ""}. Usual prices are stored; listings were not read.`, "ok");
+        }
+        // no list filter in the address: walk the pager as before
         const links = await walkListPages((t) => status(t));
-        const isCash = /cash/i.test(cat);
         let n = 0;
         for (const x of links) {
           status(`Reading usual price ${n + 1}/${links.length}: ${x.name || x.id}`);
           let page = null;
           try { page = await fetchItemPage(x.id); } catch { /* keep the id; the next scan reads it */ }
           const it = catalog.find((c) => c.id === x.id) || newItem({ id: x.id, name: page ? page.item_name : x.name });
-          if (page) { it.name = page.item_name; it.usual = usualOf(page); it.category = isCash ? "Cash" : it.category; }
-          if (crate) it.crate = crate;
+          if (page) { it.name = page.item_name; it.usual = usualOf(page); }
           if (!catalog.some((c) => c.id === x.id)) catalog.push(it);
           n++;
           await sleep(DELAY_MS);
         }
         await save(); render();
-        status(`Done: ${n} items from ${links.length ? "this list" : "no list"}${crate ? " (crate " + crate + ")" : ""}. Usual prices are stored; listings were not read.`, "ok");
+        status(`Done: ${n} items from ${links.length ? "this list" : "no list"}. Usual prices are stored; listings were not read.`, "ok");
       } catch (err) {
         status(`Stopped: ${err.message}`, "bad");
       } finally { setBusy(false); }

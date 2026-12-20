@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.40.45",
+  "version": "0.40.46",
   "description": "Scan cozy.markets items (24 h), keep categories and scan times, read meowdb item cards you open, and send everything to the local MSClassic hub. Reloads itself when its files change, and reads ClassicRank's fashion page (how many wear each Cash Shop item).",
   "permissions": [
     "storage",
@@ -41,6 +41,7 @@
         "fetch.js",
         "passive.js",
         "banner.js",
+        "parse-cozy.js",
         "site-cozy.js"
       ],
       "run_at": "document_start"
@@ -53,7 +54,8 @@
         "ui.generated.js",
         "ui.sprites.generated.js",
         "panel.js",
-        "jobs.js"
+        "jobs.js",
+        "cozy-pages.js"
       ],
       "run_at": "document_idle"
     },
@@ -256,7 +258,7 @@
     "default_title": "MSClassic: click to fetch missing icons"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    "extension_pages": "script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
   },
   "minimum_chrome_version": "120"
 }
