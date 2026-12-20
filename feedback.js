@@ -1,6 +1,6 @@
 // MSClassic extension: ONE shared UI scale and ONE feedback module for every surface the extension draws (the panel, the dock/console, the banner).
 //  - Pure helpers (no browser): globalThis.MSCUiPure, tested in the hub (lib/extension-files.test.mjs and lib/ui-feedback.test.mjs). They are plain functions,
-//    so the same logic can be copied to the web apps, BWatcher and the tray.
+//    so the same logic can be copied to the web apps, MWatch and the tray.
 //  - MSC.uiScale: the scale is stored ONCE (chrome.storage.local "msc.scale") and applied as the CSS variable --scale on every surface that registers;
 //    every length of a surface is calc(N * var(--u)) with --u = calc(1px * var(--scale)), so nothing mixes zoom with px.
 //  - MSC.ui: progress(), busy(), flash(), toast(), scaleSlider(). All drawn with DOM calls (no innerHTML), aria-live polite, reduced motion respected.

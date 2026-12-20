@@ -224,7 +224,7 @@ async function syncMeowdbIcons(force = false) {
   }
   return { ok, miss, fail };
 }
-// Skill icons (Buff Watch, BWatcher, skill builds) from meowdb.com, kept in the hub so every app and BWatcher can draw them.
+// Skill icons (Maple Watch, MWatch, skill builds) from meowdb.com, kept in the hub so every app and MWatch can draw them.
 let skillSyncRunning = false;
 async function syncSkillIcons() {
   if (skillSyncRunning) return; skillSyncRunning = true; let ok = 0, fail = 0;
