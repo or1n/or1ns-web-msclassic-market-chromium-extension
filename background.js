@@ -120,8 +120,8 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 
 // The hub relay forwards only what the content scripts really send: these paths and methods, from this extension, with a size cap.
 const RELAY = {
-  GET: /^\/api\/(game\/status|alerts|data-gaps|extension\/build|need|items|items\/\d+|hunt-stats|prefs|jobs\/[\w-]+|crate-queue|pace|meso-prices|megaphone|source-state)(\?[^#]*)?$/,
-  POST: /^\/api\/(game\/extract|catalog|ingest|item-detail|item-places|items\/relink|market-snapshot|meowdb\/api-capture|meowdb\/card|mesowatch\/item|mesowatch\/sold|mesowatch\/list|nexon\/post|price-points|rate-limits|sales|icons\/\d+|jobs\/[\w-]+|crate-queue|ext-log|pace|listing-flags|source-state)$/,
+  GET: /^\/api\/(game\/status|alerts|data-gaps|extension\/build|need|items|items\/\d+|hunt-stats|prefs|jobs\/[\w-]+|ledger\/plan|crate-queue|pace|meso-prices|megaphone|source-state)(\?[^#]*)?$/,
+  POST: /^\/api\/(game\/extract|catalog|ingest|item-detail|item-places|items\/relink|market-snapshot|meowdb\/api-capture|meowdb\/card|mesowatch\/item|mesowatch\/sold|mesowatch\/list|nexon\/post|ledger\/capture|price-points|rate-limits|sales|icons\/\d+|jobs\/[\w-]+|crate-queue|ext-log|pace|listing-flags|source-state)$/,
   POST_OTHER: /^\/api\/(classicrank\/page|external-ids|meso-prices|megaphone|megaphone\/feed)$/,   // classicrank.js, ids.js, g2g.js, kerning.js
 };
 RELAY.POST = new RegExp(RELAY.POST.source.slice(0, -1) + "|" + RELAY.POST_OTHER.source.slice(1));

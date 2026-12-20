@@ -46,7 +46,19 @@
   const sinceTs = (markTs) => { const t = ms(markTs); return t == null ? null : new Date(t - OVERLAP_HOURS * 3600000).toISOString(); };
   /** Number of days to ask for (the "days" parameter of meowdb's price history) from the newest day, with the overlap; null = ask for "all". */
   const daysBack = (markDay, nowMs = Date.now()) => { const t = ms(markDay); return t == null ? null : Math.max(1, Math.ceil((nowMs - t) / DAY_MS) + OVERLAP_DAYS); };
-  globalThis.MSCPure = { AVG_REFRESH_S, OVERLAP_DAYS, OVERLAP_HOURS, avgDue, pointFor, rowsSince, pageDone, rowSig, sinceDay, sinceTs, daysBack };
+  // cozy.markets /trade-api/history/items/<id>?days=N: daily aggregates in days.all (rows {day, s50, sales, volume}, as an array or keyed by day).
+  // The ledger price of a day is its sold median (s50), whole number, and only for days inside the hub's missing ranges ([from, to] pairs).
+  const nxDays = (json, need) => {
+    const all = json && json.days && json.days.all, rows = Array.isArray(all) ? all : all && typeof all === "object" ? Object.entries(all).map(([day, r]) => ({ day, ...(r || {}) })) : [];
+    const want = (day) => !Array.isArray(need) || need.some((r) => Array.isArray(r) && day >= r[0] && day <= r[1]);
+    const out = [];
+    for (const r of rows) {
+      const day = typeof r?.day === "string" ? r.day.slice(0, 10) : "", price = Math.round(Number(r?.s50));
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(price) && price >= 1 && want(day)) out.push({ day, price, sales: Math.max(0, Math.round(Number(r.sales)) || 0), volume: Math.max(0, Math.round(Number(r.volume)) || 0) });
+    }
+    return out.slice(0, 400);
+  };
+  globalThis.MSCPure = { nxDays, AVG_REFRESH_S, OVERLAP_DAYS, OVERLAP_HOURS, avgDue, pointFor, rowsSince, pageDone, rowSig, sinceDay, sinceTs, daysBack };
   const MSC = globalThis.MSC;
   if (!MSC) return;
   const KEY = "msc.need.v1.", MAX_PAGES = 6, memo = new Map();

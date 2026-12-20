@@ -117,6 +117,23 @@
           }
         } catch { /* icons optional */ }
         result = { count: ids.length, subs, jobs, max_level: maxLevel };
+      } else if (job.kind === "nx-history") {
+        // NX Ledger backfill (ROADMAP D4): per Cash item, the site's own daily aggregates (one call with days=365), only the days the hub still lacks.
+        if (location.hostname !== "cozy.markets") throw new Error("open this job on cozy.markets");
+        const plan = (await getHub("/api/ledger/plan")) || {}, items = (plan.items || []).slice(0, Math.max(1, Math.min(500, Number(p.limit) || 500)));
+        let n = 0, filed = 0; const failed = [];
+        for (const it of items) {
+          if (await checkpoint()) break;
+          try {
+            const cid = await cozyIdFor(it.id);
+            if (cid) {
+              const days = MSC.pure.nxDays(await MSC.getJson("/trade-api/history/items/" + encodeURIComponent(String(cid)) + "?days=365"), it.need);
+              if (days.length) { const res = await sendToHub("/api/ledger/capture", { item: it.id, days }); filed += res?.filed || 0; }
+            }
+          } catch { failed.push(it.id); }
+          progress(`ledger ${++n} of ${items.length} (${filed} days filed)`);
+        }
+        result = { count: n - failed.length, asked: items.length, days: filed, failed: failed.slice(0, 50) };
       } else if (job.kind === "mesowatch-scan") {
         // Per item from meso.watch: the live listings and the daily history, from the same data files the item page loads. One item at a time, paced.
         if (location.hostname !== "meso.watch") throw new Error("open this job on meso.watch");
