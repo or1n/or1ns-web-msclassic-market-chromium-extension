@@ -56,6 +56,9 @@ One dock with percent, items and time left; errors are kept and show in the log,
 ### Reading the sites
 Reads only the fields the hub needs and never saves whole pages. Works on cozy.markets, meso.watch, meowdb, kerning.gg, g2g, ClassicRank and nexon.com, each with its own panel. Polite polling: one request per 1.2 seconds, backoff on 429 and 503, a poll at most every 30 minutes, and only what is newer than the hub already holds.
 
+### Item charts
+When a cozy.markets item page holds a chart, the extension reads the chart library's own data (Chart.js, Highcharts, ECharts, ApexCharts, Plotly; SVG lines only as a last resort) in the page on its secret channel and files the series under the item at the hub (`POST /api/site/item-charts`, table `item_chart_series`). No picture is taken. Opening an item page does it once; the hub job **Item charts** (`chart-data`) does it for items without a chart, one page every few seconds, with progress, Stop and Retry on the Jobs page. A page without such a chart sends nothing.
+
 ### UI scale
 One slider from 50 to 300 percent that applies to every surface.
 

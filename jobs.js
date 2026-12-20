@@ -268,6 +268,27 @@
           failed.push({ id: t.id, why });
         }
         result = { count: filed, asked: mids.length, failed: failed.slice(0, 30), retried };
+      } else if (job.kind === "chart-data") {
+        // The chart of each item page, read from the chart library's data in the page (inject.js) and filed under the item. The page is loaded once per item, one every few seconds
+        // (the shared pace); the hub's checkpoint carries the item list and the position across the page loads, so a stop, a reload or a closed tab loses nothing.
+        if (location.hostname !== "cozy.markets") throw new Error("open this job on cozy.markets");
+        if (/(^|\D)(403|429)(\D|$)|too many requests|forbidden|access denied/i.test(document.title)) throw new Error(`the site answered "${document.title}": stopped, nothing more is read`);
+        const st = job.state && Array.isArray(job.state.ids) ? job.state : null;
+        let ids = (st ? st.ids : p.ids || []).map(Number).filter(Boolean);
+        if (!ids.length) ids = ((await getHub("/api/site/charts/plan?limit=" + Math.max(1, Math.min(100, Number(p.limit) || 50))))?.ids || []).map(Number).filter(Boolean);
+        let i = st ? Number(st.i) || 0 : 0, series = st ? Number(st.series) || 0 : 0;
+        const here = Number((/^\/items\/(\d+)$/.exec(location.pathname) || [])[1]);
+        if (i < ids.length && here === ids[i]) {
+          await sleep(1200);
+          try { series += await MSC.readItemCharts(ids[i]); } catch { /* this item is read again by the next run */ }
+          i++; progress(`charts ${i} of ${ids.length} (${series} series)`);
+        }
+        if (i < ids.length && !(await checkpoint())) {
+          await postJob(job.id, { checkpoint: { ids, i, series } });
+          await sleep(Math.max(3000, (MSC.PACE?.delay || 200) * 15));
+          if (!ctl.stopped) { running = false; progress(`opening item ${ids[i]} (${i} of ${ids.length} read)`); location.assign(`/items/${ids[i]}#msc-job=${job.id}`); return; }
+        }
+        result = { count: i, asked: ids.length, series, stopped: ctl.stopped || undefined };
       } else {
         throw Object.assign(new Error(`this extension is older than the hub and does not know the job "${job.kind}": reload the extension (one click) and try again in a minute`), { needsReload: true });
       }
@@ -309,6 +330,7 @@
       job.params = { ...job.params, offset: (job.params.offset || 0) + skip, ids: (job.params.ids || []).slice(skip) };
       log("info", `job ${job.id} was cut off at ${done}: carrying on`); await sleep(800); runJob(job); return;
     }
+    if (job && job.status === "running" && job.kind === "chart-data") { log("info", `job ${job.id} carries on with the next item`); await sleep(800); runJob(job); return; }
     if (!job || job.status !== "pending") { log("warn", `job ${m[1]} is ${job ? job.status : "unknown to the hub"}: nothing to run`); setTimeout(claimRetry, 5000); return; }
     // wait for the page's own script to settle, then run (the site is a single-page app)
     await sleep(800);

@@ -55,5 +55,25 @@
     const r = { listings: pick("listings seen"), shops: pick("shops scanned"), sales: pick("sales spotted"), deals: pick("deals under fm \u203a") ?? pick("deals under fm") };
     return Object.values(r).every((v) => v != null) ? r : null;
   }
-  globalThis.MSCCozyParse = { mesos, pct, parseSources, parseHistory, parseDealRow, parseShop, parsePulse };
+  // what the page-side chart reader (inject.js) handed over -> the few fields the hub declares: [{ lib, title, series: [{ name, points: [[x, y]] }] }] (page data is hostile: shape and size are checked again)
+  const LIBS = ["chartjs", "highcharts", "echarts", "apexcharts", "plotly", "svg"];
+  function parseCharts(json) {
+    const out = [];
+    for (const c of Array.isArray(json?.charts) ? json.charts.slice(0, 12) : []) {
+      if (!LIBS.includes(c?.lib)) continue;
+      const series = [];
+      for (const s of Array.isArray(c.series) ? c.series.slice(0, 12) : []) {
+        const points = [];
+        for (const p of Array.isArray(s?.points) ? s.points.slice(0, 1500) : []) {
+          if (!Array.isArray(p) || p.length !== 2) continue;
+          const x = typeof p[0] === "string" ? str(p[0], 40) : fin(p[0]), y = p[1] == null ? null : fin(p[1]);
+          if (x != null && (p[1] == null || y != null)) points.push([x, y]);
+        }
+        if (points.filter((p) => p[1] != null).length >= 2) series.push({ name: str(s.name, 80) || "series", points });
+      }
+      if (series.length) out.push({ lib: c.lib, title: str(c.title, 120), series });
+    }
+    return out;
+  }
+  globalThis.MSCCozyParse = { mesos, pct, parseCharts, parseSources, parseHistory, parseDealRow, parseShop, parsePulse };
 })();
