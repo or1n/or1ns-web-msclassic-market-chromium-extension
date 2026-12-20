@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.40.43",
+  "version": "0.40.44",
   "description": "Scan cozy.markets items (24 h), keep categories and scan times, read meowdb item cards you open, and send everything to the local MSClassic hub. Reloads itself when its files change, and reads ClassicRank's fashion page (how many wear each Cash Shop item).",
   "permissions": [
     "storage",
@@ -47,6 +47,18 @@
     },
     {
       "matches": [
+        "https://cozy.markets/*"
+      ],
+      "js": [
+        "ui.generated.js",
+        "ui.sprites.generated.js",
+        "panel.js",
+        "jobs.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
         "https://meowdb.com/*"
       ],
       "js": [
@@ -61,6 +73,18 @@
         "site-meowdb.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://meowdb.com/*"
+      ],
+      "js": [
+        "ui.generated.js",
+        "ui.sprites.generated.js",
+        "panel.js",
+        "jobs.js"
+      ],
+      "run_at": "document_idle"
     },
     {
       "matches": [
@@ -81,8 +105,6 @@
     },
     {
       "matches": [
-        "https://cozy.markets/*",
-        "https://meowdb.com/*",
         "https://meso.watch/*"
       ],
       "js": [
@@ -95,10 +117,103 @@
     },
     {
       "matches": [
-        "https://cdn.meowdb.com/*",
-        "https://kerning.gg/*",
-        "https://www.g2g.com/*",
-        "https://www.nexon.com/maplestory/*",
+        "https://cdn.meowdb.com/*"
+      ],
+      "js": [
+        "core.js",
+        "feedback.js",
+        "relay.js",
+        "need.js",
+        "console.js",
+        "fetch.js",
+        "banner.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://kerning.gg/*"
+      ],
+      "js": [
+        "core.js",
+        "feedback.js",
+        "relay.js",
+        "need.js",
+        "console.js",
+        "fetch.js",
+        "banner.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://kerning.gg/*"
+      ],
+      "js": [
+        "ui.generated.js",
+        "ui.sprites.generated.js",
+        "panel.js",
+        "ids.js",
+        "kerning.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.g2g.com/*"
+      ],
+      "js": [
+        "core.js",
+        "feedback.js",
+        "relay.js",
+        "need.js",
+        "console.js",
+        "fetch.js",
+        "banner.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.g2g.com/*"
+      ],
+      "js": [
+        "ui.generated.js",
+        "ui.sprites.generated.js",
+        "panel.js",
+        "g2g.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.nexon.com/maplestory/*"
+      ],
+      "js": [
+        "core.js",
+        "feedback.js",
+        "relay.js",
+        "need.js",
+        "console.js",
+        "fetch.js",
+        "banner.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.nexon.com/maplestory/*"
+      ],
+      "js": [
+        "ui.generated.js",
+        "ui.sprites.generated.js",
+        "panel.js",
+        "nexon.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
         "https://classicrank.com/fashion*"
       ],
       "js": [
@@ -114,60 +229,13 @@
     },
     {
       "matches": [
-        "https://kerning.gg/*",
-        "https://www.g2g.com/*",
-        "https://www.nexon.com/maplestory/*",
         "https://classicrank.com/fashion*"
       ],
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
-        "panel.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://kerning.gg/*"
-      ],
-      "js": [
-        "ids.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://www.g2g.com/*"
-      ],
-      "js": [
-        "g2g.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://classicrank.com/fashion*"
-      ],
-      "js": [
+        "panel.js",
         "classicrank.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://kerning.gg/*"
-      ],
-      "js": [
-        "kerning.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://www.nexon.com/maplestory/*"
-      ],
-      "js": [
-        "nexon.js"
       ],
       "run_at": "document_idle"
     }
