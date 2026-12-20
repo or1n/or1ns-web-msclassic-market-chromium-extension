@@ -67,7 +67,7 @@ One slider from 50 to 300 percent that applies to every surface.
 
 MapleStory and all its art, sprites, icons and game data are by Nexon (originally Wizet). The game art and data used here were extracted from the MapleStory Classic client at `C:/Nexon/Library/maplestorycw` (client version 779, extracted 13 Dec 2026), with our own extractor, `msclassic/apps/hub/tools/wz` (a PKG1 `.wz` reader and an encrypted `.ms` pack reader; `ms-file.mjs` is ported from [WzComparerR2](https://github.com/Kagamia/WzComparerR2), MIT), by or1n. Used non-commercially; all rights belong to Nexon.
 
-Open source, and no credit is taken for any dataset. What the game client does not hold comes from players' sites, which belong to their makers. The extension reads public pages of [cozy.markets](https://cozy.markets/), [meso.watch](https://meso.watch/), [meowdb](https://meowdb.com/msclassic), [kerning.gg](https://kerning.gg/), [g2g.com](https://www.g2g.com/), [ClassicRank](https://classicrank.com/) and [nexon.com](https://www.nexon.com/maplestory/) and sends only the declared fields to the hub. Thank you.
+Open source, and no credit is taken for any dataset. What the game client does not hold comes from players' sites, which belong to their makers. The extension reads public pages of [cozy.markets](https://cozy.markets/) (item sources and daily history, deals, shop stock without any shop or player name, market numbers; its Data API is not used), [meso.watch](https://meso.watch/), [meowdb](https://meowdb.com/msclassic), [kerning.gg](https://kerning.gg/), [g2g.com](https://www.g2g.com/), [ClassicRank](https://classicrank.com/) and [nexon.com](https://www.nexon.com/maplestory/) and sends only the declared fields to the hub. Thank you.
 <!-- credits:end -->
 
 

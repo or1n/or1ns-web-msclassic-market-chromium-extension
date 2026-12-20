@@ -1,0 +1,38 @@
+← All shops
+ExampleOwner
+Ch 25
+FM 7
+Manual
+Open · updated just now
+Share
+Report gone
+“Example title”
+20
+20
+listed
+24 rows
+ITEM
+◆
+	IN STOCK
+◆
+	PRICE
+◆
+	FM
+◆
+	VS FM
+◆
+	SEEN
+◆
+	
+Santa Beard
+	1	150k	
+~95k	+58%	just now	
+Report
+Brown Pilfer
+	1	5,999	
+~7,000	-14%	just now	
+Report
+Rudolph Slippers
+	2	90k	
+~85k	+6%	2m ago	
+Report
