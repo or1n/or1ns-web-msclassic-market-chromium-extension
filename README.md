@@ -25,6 +25,8 @@
 
 **Stack.** Chrome extension (Manifest V3): a content script per site reads public market pages, and a side panel shows the results. It posts only declared fields to the hub (port 8770). Pixel-art theme.
 
+**Coding methods.** Manifest V3 readers per site, a Shadow DOM panel loaded only on sites that need it (a second content script at document_idle), polite pollers, jobs that resume from a checkpoint, and an allow-listed relay to the hub.
+
 <!-- showcase:end -->
 
 ## Features
