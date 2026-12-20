@@ -2,15 +2,21 @@
 // It never records request or response bodies, cookies or headers.
 (() => {
   if (window.__mscNet) return;
+  // G-6: the extension starts this file with a one-time secret on its own script tag. Everything goes out on a DOM event whose NAME holds that secret,
+  // so a page script that does not know it can neither read the traffic nor forge data (a window.postMessage from the page is ignored by the extension).
+  const me = document.currentScript, NONCE = me && me.dataset ? me.dataset.mscNonce : "";
+  if (me && me.removeAttribute) me.removeAttribute("data-msc-nonce");
+  if (!NONCE) return;
   window.__mscNet = true;
+  const emit = (msg) => { try { document.dispatchEvent(new CustomEvent("msc-" + NONCE, { detail: JSON.stringify(msg) })); } catch { /* too large or blocked */ } };
   const abs = (u) => { try { return new URL(String(u), location.href).href; } catch { return String(u); } };
-  const post = (rec) => window.postMessage({ __msc: true, rec: { ...rec, at: Date.now(), page: location.pathname + location.search } }, "*");
+  const post = (rec) => emit({ kind: "net", rec: { ...rec, at: Date.now(), page: location.pathname + location.search } });
 
   // meso.watch only: the JSON the page itself loads for you is handed to the extension (no extra request is made).
   const MESO = /(^|\.)meso\.watch$/.test(location.hostname);
   // meowdb: the price history and market summary JSON of an item page (the page asks for it itself; nothing extra is requested)
   const MEOW = /(^|\.)meowdb\.com$/.test(location.hostname), MEOW_API = /[/]msclassic[/]api[/](item-price-history|item-market-summary)/;
-  const share = (url, text) => { if (!(MESO || (MEOW && MEOW_API.test(url))) || !text || text.length > 12e6) return; try { window.postMessage({ __mscdata: true, url, json: JSON.parse(text) }, "*"); } catch { /* not JSON */ } };
+  const share = (url, text) => { if (!(MESO || (MEOW && MEOW_API.test(url))) || !text || text.length > 12e6) return; try { emit({ kind: "data", url, json: JSON.parse(text) }); } catch { /* not JSON */ } };
 
   const realFetch = window.fetch;
   window.fetch = function (input, init) {

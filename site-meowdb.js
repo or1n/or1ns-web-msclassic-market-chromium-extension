@@ -6,7 +6,7 @@
     PREFS_KEY, banner, getKey, hideBanner, hubCall, sendToHub, siteFetch, sleep,
     statusBar,
   } = MSC;
-  window.addEventListener("message", async (e) => {
+  MSC.pageChannel.on(async (e) => {
     if (e.source === window && e.data && e.data.__mscdata && location.hostname === "meowdb.com") {      // meowdb price history: handed to the hub as it is, the hub files it per world (Windia only)
       if (/item-price-history/.test(e.data.url)) return;      // the page's own chart call may be a short range: the full history is fetched below (fullHistory)
       try { await sendToHub("/api/meowdb/api-capture", { url: e.data.url, page: location.href, json: e.data.json }); } catch { /* hub off */ }

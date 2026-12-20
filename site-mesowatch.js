@@ -97,7 +97,7 @@
   }, 8000);
 
   const mesoSeen = new Set();
-  window.addEventListener("message", async (e) => {
+  MSC.pageChannel.on(async (e) => {
     if (e.source !== window || !e.data || !e.data.__mscdata || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
     if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
     const lm = (() => { try { return LIST_RE.exec(new URL(e.data.url).pathname); } catch { return null; } })();

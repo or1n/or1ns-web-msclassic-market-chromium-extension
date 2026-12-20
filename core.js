@@ -15,12 +15,29 @@
     const version = chrome.runtime.getManifest().version;
     document.documentElement.dataset.mscExtension = version;
     window.addEventListener("message", (e) => {
-      if (e.source === window && e.data && e.data.type === "msc:ping") window.postMessage({ type: "msc:pong", version }, "*");
+      if (e.source === window && e.origin === location.origin && e.data && e.data.type === "msc:ping") window.postMessage({ type: "msc:pong", version }, "*");
     });
     return;
   }
   // the one namespace every part of the extension adds to (all parts run in this extension's own isolated world, in manifest order)
   const MSC = (globalThis.MSC = {});
+  // G-6: data from the page-side reader (inject.js, MAIN world) arrives on a DOM event named after a per-page-load secret, never on window.postMessage,
+  // which any script of the site can call. Each message is checked again here: a JSON object, kind "data" with an https URL on this very site.
+  MSC.pageChannel = (() => {
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    /** @type {Set<(e: any) => any>} */
+    const handlers = new Set();
+    const site = (h) => h.split(".").slice(-2).join(".");   // meso.watch and its sub-domains count as one site
+    const accept = (detail) => {
+      if (typeof detail !== "string" || detail.length > 13e6) return null;
+      let m; try { m = JSON.parse(detail); } catch { return null; }
+      if (!m || typeof m !== "object" || m.kind !== "data" || typeof m.url !== "string" || m.url.length > 2000 || !m.json || typeof m.json !== "object") return null;
+      try { const u = new URL(m.url); if (u.protocol !== "https:" || site(u.hostname) !== site(location.hostname)) return null; } catch { return null; }
+      return { source: window, data: { __mscdata: true, url: m.url, json: m.json } };
+    };
+    document.addEventListener("msc-" + nonce, (ev) => { const e = accept(/** @type {any} */ (ev).detail); if (e) for (const fn of handlers) fn(e); });
+    return { nonce, accept, on: (fn) => { handlers.add(fn); } };
+  })();
   const HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/[^/]+:8770\/\*$/.test(h)).slice(0, -2);   // one place: manifest.json
   const MAX_PAGES = 200;
   const DELAY_MS = 200;   // cozy.markets answered 429 at 100 ms with 4 parallel; 200 ms with 2 parallel and back-off on 429

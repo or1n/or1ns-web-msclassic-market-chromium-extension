@@ -12,6 +12,7 @@
   try {
     const s = document.createElement("script");
     s.src = chrome.runtime.getURL("inject.js");
+    s.dataset.mscNonce = MSC.pageChannel.nonce;   // G-6: the page reader signs its data with this (see core.js)
     (document.documentElement || document.head).appendChild(s);
     s.remove();
   } catch { /* extension context gone */ }
