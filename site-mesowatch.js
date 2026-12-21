@@ -97,11 +97,23 @@
   }, 8000);
 
   const mesoSeen = new Set();
+  const liveSig = new Map();   // live-item id -> signature of the rows last sent
   MSC.pageChannel.on(async (e) => {
     if (e.source !== window || !e.data || !e.data.__mscdata || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
     if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
     const lm = (() => { try { return LIST_RE.exec(new URL(e.data.url).pathname); } catch { return null; } })();
     if (lm) { listSeen = true; await fileList(lm[1], e.data.json); }
+    // an item's live listings (live-item/<world>/<type>:<game id>.json, the page re-reads it every few seconds): filed as one scan of listings, only when the rows changed
+    const live = (() => { try { return /\/live-item\/[^/]+\/([a-z]+:\d+)\.json$/i.exec(decodeURIComponent(new URL(e.data.url).pathname)); } catch { return null; } })();
+    if (live) {
+      const rows = Array.isArray(e.data.json) ? e.data.json.filter((r) => r && typeof r === "object" && Number(r.price) > 0).slice(0, 500).map((r) => ({ price: Math.round(Number(r.price)), qty: Number.isFinite(Number(r.qty)) ? Number(r.qty) : 1, channel: r.channel ?? null, room: r.room ?? null, seller: typeof r.seller === "string" ? r.seller.slice(0, 40) : null, map: typeof r.map === "string" ? r.map.slice(0, 80) : null, seen: typeof r.seen === "string" ? r.seen.slice(0, 40) : null })) : [];
+      const sig = rows.map((r) => [r.price, r.qty, r.channel, r.room, r.seller].join("|")).join(";");
+      if (rows.length && liveSig.get(live[1]) !== sig) {
+        liveSig.set(live[1], sig); if (liveSig.size > 200) liveSig.delete(liveSig.keys().next().value);
+        try { const res = await sendToHub("/api/mesowatch/item", { id: live[1], rows }); log("ok", `meso.watch live ${live[1]}: ${res.listings ?? 0} listings saved${res.matched === false ? " (item not in the game files: skipped)" : ""}`); } catch { /* hub off */ }
+      }
+      return;
+    }
     const readRow = (r) => {
       if (!r || typeof r !== "object") return null;
       const name = pick(r, ["name", "item", "item_name", "itemName", "title"]);
