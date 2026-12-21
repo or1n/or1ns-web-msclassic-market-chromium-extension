@@ -103,3 +103,6 @@ Chrome: `chrome://extensions`, Developer mode, Load unpacked, pick this folder. 
 ## Security and licence
 
 Personal data stays on the PC and is never committed. Code is (c) or1n under the Attribution License in [LICENSE](LICENSE).
+
+## Rules for changes
+Captured data is hostile, permissions stay minimal and every save to the hub is keyed by the game item id with its source link: see this folder's `AGENTS.md` and [`shared/UI-RULES.md`](../../../../shared/UI-RULES.md).
