@@ -1,60 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 934 486" width="934" height="486" role="img" aria-label="Ingest flow: from a market page into the hub" font-family="Segoe UI, system-ui, -apple-system, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 761 522" width="761" height="522" role="img" aria-label="Ingest flow: from a market page into the hub" font-family="Segoe UI, system-ui, -apple-system, Arial, sans-serif">
 <title>Ingest flow: from a market page into the hub</title>
-<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8b949e"/></marker></defs>
-<rect width="934" height="486" rx="14" fill="#0d1117"/>
-<text x="30" y="34" fill="#f0f6fc" font-size="19" font-weight="700">Ingest flow: from a market page into the hub</text>
-<text x="30" y="54" fill="#8b949e" font-size="13">The extension asks what is missing, reads only declared fields, the hub validates and stores</text>
-<path d="M244 103H360" fill="none" stroke="#9aa7b4" stroke-width="1.8" marker-end="url(#a)"/>
-<path d="M574 103H690" fill="none" stroke="#9aa7b4" stroke-width="1.8" marker-end="url(#a)"/>
-<path d="M797 136V188" fill="none" stroke="#9aa7b4" stroke-width="1.8" marker-end="url(#a)"/>
-<path d="M690 221H574" fill="none" stroke="#9aa7b4" stroke-width="1.8" marker-end="url(#a)"/>
-<path d="M360 221H244" fill="none" stroke="#9aa7b4" stroke-width="1.8" marker-end="url(#a)"/>
-<path d="M137 254V306" fill="none" stroke="#9aa7b4" stroke-width="1.8" marker-end="url(#a)"/>
-<path d="M467 254V306" fill="none" stroke="#8b949e" stroke-width="1.8" stroke-dasharray="8 5" marker-end="url(#a)"/>
-<path d="M467 306V103H244" fill="none" stroke="#8b949e" stroke-width="1.8" stroke-dasharray="8 5" marker-end="url(#a)"/>
-<rect x="30" y="70" width="214" height="66" rx="9" fill="#161b22" stroke="#f0883e" stroke-width="1.6"/>
-<rect x="30" y="80" width="4" height="46" rx="2" fill="#f0883e"/>
-<text x="46" y="97" fill="#f0f6fc" font-size="14.5" font-weight="650">1. What do you need?</text>
-<text x="46" y="112" fill="#a9b4c0" font-size="11.5">extension asks the hub</text>
-<text x="46" y="126" fill="#a9b4c0" font-size="11.5">skips what the hub holds</text>
-<rect x="360" y="70" width="214" height="66" rx="9" fill="#161b22" stroke="#f0883e" stroke-width="1.6"/>
-<rect x="360" y="80" width="4" height="46" rx="2" fill="#f0883e"/>
-<text x="376" y="97" fill="#f0f6fc" font-size="14.5" font-weight="650">2. Polite read</text>
-<text x="376" y="112" fill="#a9b4c0" font-size="11.5">fixed gaps, conditional</text>
-<text x="376" y="126" fill="#a9b4c0" font-size="11.5">backoff on Retry-After</text>
-<rect x="690" y="70" width="214" height="66" rx="9" fill="#161b22" stroke="#f0883e" stroke-width="1.6"/>
-<rect x="690" y="80" width="4" height="46" rx="2" fill="#f0883e"/>
-<text x="706" y="97" fill="#f0f6fc" font-size="14.5" font-weight="650">3. Extract fields</text>
-<text x="706" y="112" fill="#a9b4c0" font-size="11.5">declared fields only</text>
-<text x="706" y="126" fill="#a9b4c0" font-size="11.5">never whole pages</text>
-<rect x="690" y="188" width="214" height="66" rx="9" fill="#161b22" stroke="#f85149" stroke-width="1.6"/>
-<rect x="690" y="198" width="4" height="46" rx="2" fill="#f85149"/>
-<text x="706" y="215" fill="#f0f6fc" font-size="14.5" font-weight="650">4. Shape gate</text>
-<text x="706" y="230" fill="#a9b4c0" font-size="11.5">unknown or oversized</text>
-<text x="706" y="244" fill="#a9b4c0" font-size="11.5">payloads refused (4xx)</text>
-<rect x="360" y="188" width="214" height="66" rx="9" fill="#161b22" stroke="#f0883e" stroke-width="1.6"/>
-<rect x="360" y="198" width="4" height="46" rx="2" fill="#f0883e"/>
-<text x="376" y="215" fill="#f0f6fc" font-size="14.5" font-weight="650">5. node:sqlite</text>
-<text x="376" y="230" fill="#a9b4c0" font-size="11.5">additive migrations</text>
-<text x="376" y="244" fill="#a9b4c0" font-size="11.5">idempotent upsert</text>
-<rect x="30" y="188" width="214" height="66" rx="9" fill="#161b22" stroke="#bc8cff" stroke-width="1.6"/>
-<rect x="30" y="198" width="4" height="46" rx="2" fill="#bc8cff"/>
-<text x="46" y="215" fill="#f0f6fc" font-size="14.5" font-weight="650">6. Memoised answers</text>
-<text x="46" y="230" fill="#a9b4c0" font-size="11.5">content-hash ETag</text>
-<text x="46" y="244" fill="#a9b4c0" font-size="11.5">repeat = 304</text>
-<rect x="30" y="306" width="214" height="66" rx="9" fill="#161b22" stroke="#8b949e" stroke-width="1.6"/>
-<rect x="30" y="316" width="4" height="46" rx="2" fill="#8b949e"/>
-<text x="46" y="333" fill="#f0f6fc" font-size="14.5" font-weight="650">7. Apps draw</text>
-<text x="46" y="348" fill="#a9b4c0" font-size="11.5">Sin Builder, Scroll Lab,</text>
-<text x="46" y="362" fill="#a9b4c0" font-size="11.5">Market, NX Portfolio</text>
-<rect x="360" y="306" width="214" height="66" rx="9" fill="#161b22" stroke="#8b949e" stroke-width="1.6"/>
-<rect x="360" y="316" width="4" height="46" rx="2" fill="#8b949e"/>
-<text x="376" y="333" fill="#f0f6fc" font-size="14.5" font-weight="650">Wiki and data health</text>
-<text x="376" y="348" fill="#a9b4c0" font-size="11.5">coverage and freshness</text>
-<text x="376" y="362" fill="#a9b4c0" font-size="11.5">shows what is missing</text>
-<rect x="610.25" y="202" width="43.5" height="17" rx="4" fill="#0d1117" fill-opacity=".92"/>
-<text x="616.25" y="214" fill="#d0d7de" font-size="11.5">valid</text>
-<path d="M30 464h34" stroke="#9aa7b4" stroke-width="1.8" marker-end="url(#a)"/><text x="72" y="468" fill="#8b949e" font-size="11.5">data flow</text>
-<path d="M150 464h34" stroke="#8b949e" stroke-width="1.8" stroke-dasharray="8 5" marker-end="url(#a)"/><text x="192" y="468" fill="#8b949e" font-size="11.5">read only / optional</text>
-<path d="M330 464h34" stroke="#f85149" stroke-width="1.8" stroke-dasharray="2 5" stroke-linecap="round" marker-end="url(#a)"/><text x="372" y="468" fill="#8b949e" font-size="11.5">never / refused</text>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9aa7b4"/></marker></defs>
+<rect width="761" height="522" rx="14" fill="#0d1117"/>
+<text x="30" y="36" fill="#f0f6fc" font-size="19" font-weight="700">Ingest flow: from a market page into the hub</text>
+<text x="30" y="58" fill="#8b949e" font-size="13">The extension asks what is missing, reads only declared fields, the hub validates and stores</text>
+<path d="M222 161L236 161L236 166L282 166" fill="none" stroke="#9aa7b4" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M474 166L558.8 166" fill="none" stroke="#9aa7b4" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M644.8 204L644.8 242" fill="none" stroke="#9aa7b4" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M474 407L496 407L496 285L558.8 285" fill="none" stroke="#9aa7b4" stroke-width="1.6" stroke-linejoin="round" marker-start="url(#a)"/>
+<path d="M222 285L244 285L244 402L282 402" fill="none" stroke="#9aa7b4" stroke-width="1.6" stroke-linejoin="round" marker-start="url(#a)"/>
+<path d="M126 318L126 364" fill="none" stroke="#9aa7b4" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M378 364L378 318" fill="none" stroke="#8b949e" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="8 5" stroke-linecap="round" marker-end="url(#a)"/>
+<path d="M222 171L236 171L236 275L282 275" fill="none" stroke="#8b949e" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="8 5" stroke-linecap="round" marker-start="url(#a)"/>
+<rect x="30" y="128" width="192" height="76" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/>
+<text x="42" y="151" fill="#f0f6fc" font-size="13.5" font-weight="700">1. What do you need?</text>
+<text x="42" y="173" fill="#8b949e" font-size="12">extension asks the hub</text>
+<text x="42" y="189" fill="#8b949e" font-size="12">skips what the hub holds</text>
+<rect x="30" y="242" width="192" height="76" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/>
+<text x="42" y="265" fill="#f0f6fc" font-size="13.5" font-weight="700">6. Memoised answers</text>
+<text x="42" y="287" fill="#8b949e" font-size="12">content-hash ETag</text>
+<text x="42" y="303" fill="#8b949e" font-size="12">repeat = 304</text>
+<rect x="30" y="364" width="192" height="76" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/>
+<text x="42" y="387" fill="#f0f6fc" font-size="13.5" font-weight="700">7. Apps draw</text>
+<text x="42" y="409" fill="#8b949e" font-size="12">Sin Builder, Scroll Lab,</text>
+<text x="42" y="425" fill="#8b949e" font-size="12">Market, NX Portfolio</text>
+<rect x="282" y="128" width="192" height="76" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/>
+<text x="294" y="151" fill="#f0f6fc" font-size="13.5" font-weight="700">2. Polite read</text>
+<text x="294" y="173" fill="#8b949e" font-size="12">fixed gaps, conditional</text>
+<text x="294" y="189" fill="#8b949e" font-size="12">backoff on Retry-After</text>
+<rect x="282" y="364" width="192" height="76" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/>
+<text x="294" y="387" fill="#f0f6fc" font-size="13.5" font-weight="700">5. node:sqlite</text>
+<text x="294" y="409" fill="#8b949e" font-size="12">additive migrations</text>
+<text x="294" y="425" fill="#8b949e" font-size="12">idempotent upsert</text>
+<rect x="282" y="242" width="192" height="76" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/>
+<text x="294" y="265" fill="#f0f6fc" font-size="13.5" font-weight="700">Wiki and data health</text>
+<text x="294" y="287" fill="#8b949e" font-size="12">coverage and freshness</text>
+<text x="294" y="303" fill="#8b949e" font-size="12">shows what is missing</text>
+<rect x="558.8" y="128" width="172" height="76" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/>
+<text x="570.8" y="151" fill="#f0f6fc" font-size="13.5" font-weight="700">3. Extract fields</text>
+<text x="570.8" y="173" fill="#8b949e" font-size="12">declared fields only</text>
+<text x="570.8" y="189" fill="#8b949e" font-size="12">never whole pages</text>
+<rect x="558.8" y="242" width="172" height="76" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/>
+<text x="570.8" y="265" fill="#f0f6fc" font-size="13.5" font-weight="700">4. Shape gate</text>
+<text x="570.8" y="287" fill="#8b949e" font-size="12">unknown or oversized</text>
+<text x="570.8" y="303" fill="#8b949e" font-size="12">payloads refused (4xx)</text>
+<rect data-role="label" x="507" y="276" width="41" height="16" rx="4" fill="#0d1117"/><text x="527" y="288" text-anchor="middle" fill="#c9d1d9" font-size="11">valid</text>
+<rect x="30" y="459" width="14" height="12" rx="3" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/><text x="50" y="470" fill="#8b949e" font-size="11">Part of the app</text>
+<path d="M30 489h30" stroke="#9aa7b4" stroke-width="1.6" fill="none" marker-end="url(#a)"/><text x="68" y="492" fill="#8b949e" font-size="11">Data flow</text>
+<path d="M153.44 489h30" stroke="#8b949e" stroke-width="1.6" stroke-dasharray="8 5" stroke-linecap="round" fill="none" marker-end="url(#a)"/><text x="191.44" y="492" fill="#8b949e" font-size="11">Read only or optional</text>
 </svg>

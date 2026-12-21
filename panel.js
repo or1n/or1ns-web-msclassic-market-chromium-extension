@@ -182,17 +182,19 @@
       status(`Theme: ${prefs.theme === "auto" ? "match browser" : prefs.theme}`);
     });
     // the icon and the full panel share the edge that is nearer the screen side, so the icon never jumps to the middle of the page
-    const setMini = (on) => {
+    const setMini = (on, remember = true) => {
       const pn = root.querySelector(".panel"), o = pn.getBoundingClientRect(), keepRight = o.left + o.width / 2 > innerWidth / 2;
       prefs.mini = !!on; pn.classList.toggle("mini", !!on); if (on) MSC.dockApi?.setOpen?.(false);
       // placed in the same frame: no wait, no jump
       const n = pn.getBoundingClientRect();
       if (pn.style.left && pn.style.left !== "auto") pn.style.left = (keepRight ? o.right - n.width : o.left) + "px";
       MSC.dockApi?.refresh?.(); pn.__mscClamp?.(); setTimeout(() => pn.__mscClamp?.(), 120);
-      savePrefs();
+      if (remember) savePrefs();
     };
     $("#min").addEventListener("click", () => setMini(true));
     $("#expand").addEventListener("click", () => setMini(false));
+    // arriving from an app button (the page opened with #msc-job=<id>): show the full panel, not the collapsed button; the saved choice is left as it was
+    if (prefs.mini && /msc-job=/.test(location.hash)) setMini(false, false);
     // the rail: the console flyout (it opens on the side with room, as tall as the panel) and the reading controls
     $("#tog").addEventListener("click", () => MSC.dockApi?.toggle());
     $("#rp").addEventListener("click", () => { MSC.ctl.paused = !MSC.ctl.paused; });

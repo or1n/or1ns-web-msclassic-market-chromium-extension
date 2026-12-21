@@ -1,0 +1,101 @@
+{
+  "title": "Chrome extension: how it works",
+  "subtitle": "Manifest V3, storage and alarms only",
+  "alt": "Chrome extension: how it works",
+  "columns": [
+    {
+      "nodes": [
+        {
+          "id": "n0",
+          "title": "Alarm job",
+          "role": "component",
+          "row": 0,
+          "lines": [
+            "fixed gaps, backoff"
+          ]
+        },
+        {
+          "id": "n5",
+          "title": "Panel and console",
+          "role": "component",
+          "row": 1,
+          "lines": [
+            "progress, results, tabs"
+          ]
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "id": "n1",
+          "title": "Ask the hub",
+          "role": "component",
+          "row": 0,
+          "lines": [
+            "what do you still need?"
+          ]
+        },
+        {
+          "id": "n4",
+          "title": "POST to hub",
+          "role": "component",
+          "row": 1,
+          "lines": [
+            "127.0.0.1:8770 only"
+          ]
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "id": "n2",
+          "title": "Public market page",
+          "role": "component",
+          "row": 0,
+          "lines": [
+            "cozy.markets, meso.watch, ..."
+          ]
+        },
+        {
+          "id": "n3",
+          "title": "Site reader",
+          "role": "component",
+          "row": 1,
+          "lines": [
+            "one table per site",
+            "declared fields only"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1"
+    },
+    {
+      "from": "n1",
+      "to": "n2",
+      "style": "optional",
+      "label": "cond. GET"
+    },
+    {
+      "from": "n2",
+      "to": "n3"
+    },
+    {
+      "from": "n3",
+      "to": "n4",
+      "reverse": true
+    },
+    {
+      "from": "n4",
+      "to": "n5",
+      "reverse": true,
+      "style": "optional"
+    }
+  ]
+}

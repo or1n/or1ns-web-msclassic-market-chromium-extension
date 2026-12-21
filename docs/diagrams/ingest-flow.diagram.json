@@ -1,0 +1,139 @@
+{
+  "title": "Ingest flow: from a market page into the hub",
+  "subtitle": "The extension asks what is missing, reads only declared fields, the hub validates and stores",
+  "alt": "Ingest flow: from a market page into the hub",
+  "columns": [
+    {
+      "nodes": [
+        {
+          "id": "n0",
+          "title": "1. What do you need?",
+          "role": "component",
+          "row": 0,
+          "lines": [
+            "extension asks the hub",
+            "skips what the hub holds"
+          ]
+        },
+        {
+          "id": "n5",
+          "title": "6. Memoised answers",
+          "role": "component",
+          "row": 1,
+          "lines": [
+            "content-hash ETag",
+            "repeat = 304"
+          ]
+        },
+        {
+          "id": "n6",
+          "title": "7. Apps draw",
+          "role": "component",
+          "row": 2,
+          "lines": [
+            "Sin Builder, Scroll Lab,",
+            "Market, NX Portfolio"
+          ]
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "id": "n1",
+          "title": "2. Polite read",
+          "role": "component",
+          "row": 0,
+          "lines": [
+            "fixed gaps, conditional",
+            "backoff on Retry-After"
+          ]
+        },
+        {
+          "id": "n4",
+          "title": "5. node:sqlite",
+          "role": "component",
+          "row": 1,
+          "lines": [
+            "additive migrations",
+            "idempotent upsert"
+          ]
+        },
+        {
+          "id": "n7",
+          "title": "Wiki and data health",
+          "role": "component",
+          "row": 2,
+          "lines": [
+            "coverage and freshness",
+            "shows what is missing"
+          ]
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "id": "n2",
+          "title": "3. Extract fields",
+          "role": "component",
+          "row": 0,
+          "lines": [
+            "declared fields only",
+            "never whole pages"
+          ]
+        },
+        {
+          "id": "n3",
+          "title": "4. Shape gate",
+          "role": "component",
+          "row": 1,
+          "lines": [
+            "unknown or oversized",
+            "payloads refused (4xx)"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1"
+    },
+    {
+      "from": "n1",
+      "to": "n2"
+    },
+    {
+      "from": "n2",
+      "to": "n3"
+    },
+    {
+      "from": "n3",
+      "to": "n4",
+      "reverse": true,
+      "label": "valid"
+    },
+    {
+      "from": "n4",
+      "to": "n5",
+      "reverse": true
+    },
+    {
+      "from": "n5",
+      "to": "n6"
+    },
+    {
+      "from": "n4",
+      "to": "n7",
+      "style": "optional"
+    },
+    {
+      "from": "n7",
+      "to": "n0",
+      "reverse": true,
+      "style": "optional"
+    }
+  ]
+}
