@@ -97,6 +97,7 @@
   }, 8000);
 
   const mesoSeen = new Set();
+  const recentAt = new Map();  // world -> when the recent feed was last sent
   const liveSig = new Map();   // live-item id -> signature of the rows last sent
   MSC.pageChannel.on(async (e) => {
     if (e.source !== window || !e.data || !e.data.__mscdata || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
@@ -104,6 +105,16 @@
     const lm = (() => { try { return LIST_RE.exec(new URL(e.data.url).pathname); } catch { return null; } })();
     if (lm) { listSeen = true; await fileList(lm[1], e.data.json); }
     // an item's live listings (live-item/<world>/<type>:<game id>.json, the page re-reads it every few seconds): filed as one scan of listings, only when the rows changed
+    // the world-wide recent listings (fresh/<world>.recent.json: { generated_at, rows: [{ id: "basil:<game id>", ... }] }): one batch to the hub, at most every 5 minutes
+    const recent = (() => { try { return /\/fresh\/([^/]+)\.recent\.json$/i.exec(decodeURIComponent(new URL(e.data.url).pathname)); } catch { return null; } })();
+    if (recent) {
+      const rows = Array.isArray(e.data.json?.rows) ? e.data.json.rows.filter((r) => r && typeof r.id === "string" && Number(r.price) > 0).slice(0, 5000).map((r) => ({ id: r.id.slice(0, 30), price: Math.round(Number(r.price)), qty: Number.isFinite(Number(r.qty)) ? Number(r.qty) : 1, channel: r.channel ?? null, room: r.room ?? null, seller: typeof r.seller === "string" ? r.seller.slice(0, 40) : null, map: typeof r.map === "string" ? r.map.slice(0, 80) : null, seen: typeof r.seen === "string" ? r.seen.slice(0, 40) : null })) : [];
+      if (rows.length && Date.now() - (recentAt.get(recent[1]) || 0) > 5 * 60000) {
+        recentAt.set(recent[1], Date.now());
+        try { const res = await sendToHub("/api/mesowatch/recent", { world: recent[1].slice(0, 40), rows }); log("ok", `meso.watch recent ${recent[1]}: ${res.listings ?? 0} listings of ${res.items ?? 0} items saved (${res.skipped ?? 0} rows skipped: not in the game files)`); } catch { /* hub off */ }
+      }
+      return;
+    }
     const live = (() => { try { return /\/live-item\/[^/]+\/([a-z]+:\d+)\.json$/i.exec(decodeURIComponent(new URL(e.data.url).pathname)); } catch { return null; } })();
     if (live) {
       const src = Array.isArray(e.data.json) ? e.data.json : Array.isArray(e.data.json?.rows) ? e.data.json.rows : null;   // the file is { v, market, id, generated_at, rows } now; it used to be the bare list
