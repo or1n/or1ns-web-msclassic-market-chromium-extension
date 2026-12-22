@@ -92,6 +92,28 @@
     $("#hGender").addEventListener("change", (e) => { prefs.gender = e.target.value; savePrefs(); $("#gender").value = prefs.gender; render(); renderHunt(); });
     drawHuntForm();
 
+    // Saved filters live on the hub (GET and PUT /api/saved-filters), the same list Sin Builder and Market show. The panel's rows { stat, op, min } map to the shared { stat, op, value }.
+    let savedList = [];
+    const toShared = () => ({ join: hf.match === "any" ? "any" : "all", rules: hf.stats.filter((r) => r.stat).map((r) => ({ stat: r.stat, op: r.op || ">=", value: Number(r.min) || 0 })) });
+    async function loadSaved() {
+      try { const j = await getHub("/api/saved-filters"); savedList = Array.isArray(j?.saved) ? j.saved : []; } catch { savedList = []; }
+      put($("#hSaved"), [h`<option value="">Saved filters…</option>`, savedList.map((s, i) => h`<option value=${String(i)}>${s.name}</option>`)]);
+    }
+    $("#hSaved").addEventListener("change", (e) => {
+      const s = savedList[Number(e.target.value)]; e.target.value = ""; if (!s?.filter?.rules?.length) return;
+      hf.match = s.filter.join === "any" ? "any" : "all"; hf.stats = s.filter.rules.map((r) => ({ stat: r.stat, op: r.op || ">=", min: Number(r.value) || 0 }));
+      saveHunt(); drawHuntForm(); renderHunt(); hs(`Loaded “${s.name}”.`, "ok");
+    });
+    $("#hSaveAs").addEventListener("click", async () => {
+      const name = (prompt("Name for this filter:") || "").trim().slice(0, 60); if (!name) return;
+      const filter = toShared(); if (!filter.rules.length) return hs("Add at least one stat first.", "warn");
+      const next = [...savedList.filter((s) => s.name !== name), { name, filter }];
+      const r = await MSC.hubCall("/api/saved-filters", "PUT", { saved: next });
+      if (!r.ok) return hs("The hub did not keep the filter (is it running?).", "bad");
+      savedList = Array.isArray(r.json?.saved) ? r.json.saved : next; await loadSaved(); hs(`Saved “${name}” on the hub.`, "ok");
+    });
+    loadSaved();
+
     // Hunt on the hub's saved scans: the hub keeps every listing's notable stats (listing_stats), so the rules run there, on the newest scan of every item,
     // whether or not this page scanned anything just now. Without the hub the old local filter below still works on what this page scanned.
     let huntSeq = 0;

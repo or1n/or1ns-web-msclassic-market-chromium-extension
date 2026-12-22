@@ -47,7 +47,7 @@ Find listings with the stats you want, by class, kind, type, level and name.
 <img src="docs/screenshots/05-hunt.png" width="216" alt="Hunt tab">
 
 ### Dock: progress, results and log
-One dock with percent, items and time left; errors are kept and show in the log, with a Retry button, and a version line with a Refresh button that compares the extension with the hub.
+One dock with percent, items and time left; errors are kept and show in the log, with a Retry button, and a version line with a Refresh button that compares the extension with the hub. The log has two filters: a level select (All, Info+, Warnings+, Errors) and a step select (every line, or only the lines of one job step, listed as the steps appear).
 
 <img src="docs/screenshots/02-console.png" width="216" alt="Console drawer with the live log">
 
@@ -88,6 +88,35 @@ Open source, and no credit is taken for any dataset. What the game client does n
 - **Tests**: file and load-order checks run from the hub via `node scripts/check.mjs`.
 
 More in [docs/DEVELOPER.md](docs/DEVELOPER.md).
+
+## What each part uses from the shared helpers
+
+`core.js` creates the `MSC` namespace (DOM builder `h`, `put`, storage `getKey`/`setKey`, names and ids `clean`, `slug`, `itemIdOf`, constants). `fetch.js` adds the polite fetching (`siteFetch`, `getJson`, `gate`, `pool`, item and list page readers). `ids.js` is not a library: it runs only on kerning.gg, reads that site's public item index once a day and posts it to the hub with its own call, so no other part uses it. Only the names a part reads from `core.js` and `fetch.js` are listed (the hub relay, console, passive and need helpers have their own files). Parts that list none read through the other helpers or stand alone.
+
+| Part | From `core.js` | From `fetch.js` | From `ids.js` |
+| --- | --- | --- | --- |
+| `site-cozy.js` | `MAX_PAGES`, `WINDOW_SECONDS`, `getKey`, `setKey` | `checkpoint`, `getJson` | no |
+| `site-meowdb.js` | `PREFS_KEY`, `getKey`, `sleep` | `PACE`, `jobBanner`, `siteFetch` | no |
+| `site-mesowatch.js` | `PREFS_KEY`, `clean`, `getKey`, `setKey` | none | no |
+| `jobs.js` | `MAX_PAGES`, `WINDOW_SECONDS`, `ctl`, `sleep` | `JOB_SAY`, `PACE`, `checkpoint`, `fetchItemPage`, `getJson`, `jobBanner`, `pool`, `rateLimit`, `siteFetch` | no |
+| `passive.js` | `PREFS_KEY`, `ago`, `clean`, `getKey` | none | no |
+| `banner.js` | `siteLayout` | none | no |
+| `panel.js` | `CATALOG_KEY`, `CATEGORIES`, `PREFS_KEY`, `SEED`, `ago`, `ctl`, `genderOfId`, `getKey`, `h`, `newItem`, `put`, `setKey`, `siteLayout` | `itemsOnThisPage`, `jobBanner` | no |
+| `panel-scan.js` | `DELAY_MS`, `WINDOW_SECONDS`, `ago`, `guessCategory`, `h`, `itemIdOf`, `newItem`, `put`, `sleep`, `slug` | `fetchItemPage`, `fmt`, `gate`, `getJson`, `itemsOnThisPage`, `siteFetch`, `usualOf`, `walkListPages` | no |
+| `panel-hunt.js` | `ago`, `ctl`, `genderOfId`, `getKey`, `h`, `put`, `setKey` | `gate`, `pool`, `siteFetch` | no |
+| `panel-quick.js` | `CATEGORIES`, `ago`, `getKey`, `h`, `put` | `itemsOnThisPage` | no |
+| `panel-view.js` | `h` | none | no |
+| `console.js` | `ctl`, `h`, `put`, `siteLayout` | `requestsView` | no |
+| `cozy-pages.js` | none | `getJson`, `jobBanner` | no |
+| `need.js` | `getKey`, `setKey` | none | no |
+| `feedback.js` | none | none | no |
+| `relay.js` | `HUB` | none | no |
+| `fetch.js` | `DELAY_MS`, `clean`, `ctl`, `guessCategory`, `itemIdOf`, `sleep` | none | no |
+| `ids.js` | none | none | itself (own hub call) |
+| `kerning.js` | none | none | no |
+| `g2g.js` | none | none | no |
+| `nexon.js` | none | none | no |
+| `classicrank.js` | none | none | no |
 
 ## Run
 

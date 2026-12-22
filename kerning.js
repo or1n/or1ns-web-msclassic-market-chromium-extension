@@ -16,13 +16,20 @@
     const u = m[2][0].toLowerCase(), n = Number(m[1]), unit = u === "s" ? 1e3 : u === "m" ? 6e4 : u === "h" ? 36e5 : 864e5, bucket = u === "d" ? 864e5 : u === "h" ? 36e5 : 3e5;
     return new Date(Math.floor((now - n * unit) / bucket) * bucket).toISOString();
   }
+  // The world the page shows (the selected Windia / Zenith button): the rows do not carry it.
+  const pageWorld = () => { const b = [...document.querySelectorAll("button[aria-selected=true], [role=tab][aria-selected=true]")].map((e) => (e.innerText || "").trim()).find((t) => /^(Windia|Zenith)$/.test(t)); return b || ""; };
   // One row element's text (cells or lines) -> { name, level, stat_line, side, price, vs_recent, seller, shouted_at, world }, or null when it is not a shout.
   // Order-independent: each part is recognised by its own look, the leftovers are seller then world.
   function parseRow(text, now = Date.now()) {
     const parts = String(text).split(/\n+|\s{3,}|\t+/).map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean);
-    let side = null, price = null, vs = null, at = null; const rest = [];
-    for (const p of parts) {
+    let seller = "", lvl = null, side = null, price = null, vs = null, at = null; const rest = [];
+    for (let p of parts) {
+      const dot = /^[\u00b7\u2022]/.test(p); p = p.replace(/^[\u00b7\u2022]\s*/, "").trim(); if (!p) continue;
+      if (dot && !seller) { seller = p; continue; }   // the seller shows as "· Name"
       if (/^(selling|buying)$/i.test(p)) { side = p.toUpperCase(); continue; }
+      const lv = /^\(\+(\d{1,2})\)$/.exec(p); if (lv) { lvl = Number(lv[1]); continue; }   // the scroll level on its own line
+      if (/^(free megaphone|offer|c\/o\b.*)$/i.test(p)) continue;   // labels, not data
+      const ud = /^(\d+(?:\.\d+)?)\s*%\s*(under|over)$/i.exec(p); if (ud) { vs = (ud[2].toLowerCase() === "under" ? -1 : 1) * Number(ud[1]); continue; }
       const pct = /^([+-]?\d+(?:\.\d+)?)\s*%(?:\s*vs\.?\s*recent)?$/i.exec(p) || /^vs\.?\s*recent:?\s*([+-]?\d+(?:\.\d+)?)\s*%$/i.exec(p);
       if (pct) { vs = Number(pct[1]); continue; }
       const t = shoutedAt(p, now); if (t) { at = t; continue; }
@@ -31,11 +38,11 @@
     }
     if (!side || price == null || !at || !rest.length) return null;
     const nm = /^(.*?)\s*\(\+(\d{1,2})\)\s*$/.exec(rest[0]);
-    const name = (nm ? nm[1] : rest[0]).slice(0, 200), level = nm ? Number(nm[2]) : null;
+    const name = (nm ? nm[1] : rest[0]).slice(0, 200), level = nm ? Number(nm[2]) : lvl;
     if (!name) return null;
-    const stat = rest.slice(1).find((p) => /[A-Za-z]{2,}\s*[+-]\s*\d/.test(p)) || null;
+    const stat = rest.slice(1).find((p) => /[A-Za-z]{2,}\s*[+-]\s*\d|\d\s*[A-Z][A-Z.]+/.test(p)) || null;
     const others = rest.slice(1).filter((p) => p !== stat);
-    return { name, level, stat_line: stat ? stat.slice(0, 300) : null, side, price, vs_recent: vs, seller: (others[0] || "").slice(0, 60), shouted_at: at, world: (others[1] || "").slice(0, 40) };
+    return { name, level, stat_line: stat ? stat.slice(0, 300) : null, side, price, vs_recent: vs, seller: (seller || others[0] || "").slice(0, 60), shouted_at: at, world: pageWorld() };
   }
   // The row elements: the smallest elements whose text holds SELLING or BUYING and a "ago" time (so a list or the page itself is never taken as one row).
   function feedRows() {

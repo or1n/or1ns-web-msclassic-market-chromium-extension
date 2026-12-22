@@ -53,7 +53,11 @@
   /** Stale-while-revalidate: cached rows are shown at once; a refresh is due when the cache is older than maxAgeMs or missing. */
   const needRefresh = (cachedAt, now = Date.now(), maxAgeMs = 60000) => !cachedAt || now - cachedAt > maxAgeMs;
 
-  const pure = { SCALE_MIN, SCALE_MAX, clampScale, valueFromPointer, keyValue, anchorClamp, fmtDuration, progressInfo, progressText, backendLabel, busyLabel, pageWindow, needRefresh };
+  /** Console step filter: the distinct step names of the log lines in first-seen order (at most max), and whether one line passes the chosen step ("" = every step). */
+  const logSteps = (logs, max = 40) => { const seen = []; for (const e of logs || []) { const s = e && e.step; if (s && !seen.includes(s)) { seen.push(s); if (seen.length >= max) break; } } return seen; };
+  const stepPasses = (e, step) => !step || (e && e.step) === step;
+
+  const pure = { logSteps, stepPasses, SCALE_MIN, SCALE_MAX, clampScale, valueFromPointer, keyValue, anchorClamp, fmtDuration, progressInfo, progressText, backendLabel, busyLabel, pageWindow, needRefresh };
   globalThis.MSCUiPure = pure;
 
   const MSC = globalThis.MSC;

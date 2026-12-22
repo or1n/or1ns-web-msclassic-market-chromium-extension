@@ -81,3 +81,14 @@ test("hunt: one Hunt tab holds items, stats, the Start hunt button and the resul
   for (const id of ["hJobs", "hStats", "hAddStat", "hGo", "hStop", "hResults", "hProg", "hStatus"]) assert.ok(hunt.includes(`id="${id}"`), id);
   assert.doesNotMatch(p, /data-pane="(stats|scan)"/);
 });
+
+test("console step filter: distinct step names in first-seen order, capped; one step passes only its own lines", () => {
+  const logs = [{ step: "" }, { step: "read list" }, { step: "read list" }, { step: "send" }, { step: "read list" }, { step: "x1" }];
+  assert.deepEqual([...P.logSteps(logs)], ["read list", "send", "x1"]);
+  assert.deepEqual([...P.logSteps(logs, 2)], ["read list", "send"]);
+  assert.deepEqual([...P.logSteps(null)], []);
+  assert.equal(P.stepPasses({ step: "send" }, ""), true, "no step chosen: every line");
+  assert.equal(P.stepPasses({ step: "send" }, "send"), true);
+  assert.equal(P.stepPasses({ step: "read list" }, "send"), false);
+  assert.equal(P.stepPasses({}, "send"), false, "a line outside any step is hidden when a step is chosen");
+});

@@ -284,6 +284,7 @@
                 <h2>2. Stats it must have <button type="button" id="hAddStat" class="mini" title="Add another stat">+ Add stat</button>
                   <select id="hMatch" class="mini" aria-label="How the stats combine"><option value="all">all of these</option><option value="any">any of these</option></select></h2>
                 <div class="row slotsrow"><label class="field grow slotsfield">Upgrade slots <select id="hSlots" aria-label="Upgrade slots left"><option value="">any number</option><option value="clean">clean (all slots free)</option><option value="1">at least 1</option><option value="2">at least 2</option><option value="3">at least 3</option><option value="4">at least 4</option><option value="5">at least 5</option><option value="6">at least 6</option><option value="7">at least 7</option></select></label></div>
+                <div class="row"><label class="field grow">Saved <select id="hSaved" aria-label="Saved filters from the hub"><option value="">Saved filters…</option></select></label> <button type="button" id="hSaveAs" class="mini" title="Save these stats as a named filter on the hub (also shown in Sin Builder and Market)">Save as</button></div>
                 <div id="hStats"></div>
               </div>
   <div class="card">

@@ -129,7 +129,8 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
 
 // The hub relay forwards only what the content scripts really send: these paths and methods, from this extension, with a size cap.
 const RELAY = {
-  GET: /^\/api\/(game\/status|alerts|data-gaps|extension\/build|need|items|items\/\d+|hunt-stats|prefs|jobs\/[\w-]+|ledger\/plan|crate-queue|pace|meso-prices|megaphone|source-state)(\?[^#]*)?$/,
+  PUT: /^\/api\/saved-filters(\?[^#]*)?$/,   // the Hunt tab's saved filters, shared with Sin Builder and Market
+  GET: /^\/api\/(game\/status|alerts|data-gaps|extension\/build|need|items|items\/\d+|hunt-stats|prefs|jobs\/[\w-]+|ledger\/plan|crate-queue|pace|saved-filters|meso-prices|megaphone|source-state)(\?[^#]*)?$/,
   POST: /^\/api\/(game\/extract|catalog|ingest|item-detail|item-places|items\/relink|market-snapshot|meowdb\/api-capture|meowdb\/card|mesowatch\/item|mesowatch\/sold|mesowatch\/list|nexon\/post|ledger\/capture|ledger\/snapshot|site\/item-sources|site\/item-history|site\/deals|site\/shop|site\/pulse|price-points|rate-limits|sales|icons\/\d+|jobs\/[\w-]+|crate-queue|ext-log|pace|listing-flags|source-state)$/,
   POST_OTHER: /^\/api\/(classicrank\/page|external-ids|meso-prices|megaphone|megaphone\/feed)$/,   // classicrank.js, ids.js, g2g.js, kerning.js
 };
