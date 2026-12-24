@@ -1,83 +1,83 @@
-# MSClassic Market Export, Chrome extension (or1ns-web-msclassic-market-chromium-extension)
+# MSClassic Market Export
 
-**A Chrome extension that reads public market pages into the local hub**
+**A Chrome extension that reads public market pages into your local hub**
 
-<!-- shared:begin -->
-> **How this is made.** I'm a software developer (or1n). I build and learn in the open and use AI coding assistants, mainly Claude (Anthropic), to draft, review and explain code. I design, test and decide every change myself. This is stated openly.
-<!-- shared:end -->
+![Manifest V3](https://img.shields.io/badge/Manifest_V3-4285F4?style=flat-square&logo=googlechrome&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square) ![no build step](https://img.shields.io/badge/no_build_step-555555?style=flat-square) [![Attribution License](https://img.shields.io/badge/licence-Attribution-blue?style=flat-square)](LICENSE)
 
-<!-- showcase:begin -->
+[What it does](#what-it-does) · [Features](#features) · [How it is built](#how-it-is-built) · [Run](#run) · [Security](#security) · [Credits](#credits-and-licence)
 
-[![Open repo](https://img.shields.io/badge/Open%20repo-or1ns--web--msclassic--market--chromium--extension-2ea043?style=for-the-badge&logo=github)](https://github.com/or1n/or1ns-web-msclassic-market-chromium-extension)
+<img src="docs/screenshots/01-panel.png" width="900" alt="MSClassic Market Export">
 
-**MSClassic:** [Hub (Wiki)](https://github.com/or1n/or1ns-web-msclassic-hub) · [Sin Builder](https://github.com/or1n/or1ns-web-msclassic-sin-builder) · [Scroll Lab](https://github.com/or1n/or1ns-web-msclassic-scroll-lab) · [Market](https://github.com/or1n/or1ns-web-msclassic-market) · [NX Portfolio](https://github.com/or1n/or1ns-web-msclassic-nx-portfolio) · [Chrome extension](https://github.com/or1n/or1ns-web-msclassic-market-chromium-extension) · [Tray](https://github.com/or1n/or1ns-web-msclassic-tray)  
-**Personal:** [Planner](https://github.com/or1n/or1ns-web-personal-planner) · [Resume Builder](https://github.com/or1n/or1ns-web-personal-resume) · [Invoices](https://github.com/or1n/or1ns-web-personal-invoices) · [Expense Splitter](https://github.com/or1n/or1ns-web-personal-splitter) · [App Inventory](https://github.com/or1n/or1ns-web-personal-app-inventory) · [Tray](https://github.com/or1n/or1ns-web-personal-tray)  
-**Monoframe:** [Monoframe site](https://github.com/or1n/or1ns-web-monoframe)  
-**Shared base:** [Shared UI/UX library](https://github.com/or1n/or1ns-web-shared)
+## What it does
 
-**Theme.** The pixel-art MapleStory style, used only by the MapleStory Classic web apps, MWatch and the Chrome extension. It has a pixel loading bar with percent and time left.
+- Reads prices, listings and sales on the sites you visit.
+- Quick scan, lists and hunting from a side dock.
+- Sends only declared fields to the hub on your PC.
 
-### How the extension works
-
-![How the extension works](docs/diagrams/how-it-works.svg)
-
-<img src="docs/screenshots/01-panel.png" width="210" alt="The extension side panel">
-
-**Stack.** Chrome extension (Manifest V3): a content script per site reads public market pages, and a side panel shows the results. It posts only declared fields to the hub (port 8770). Pixel-art theme.
-
-**Coding methods.** Manifest V3 readers per site, a Shadow DOM panel loaded only on sites that need it (a second content script at document_idle), polite pollers, jobs that resume from a checkpoint, and an allow-listed relay to the hub.
-
-<!-- showcase:end -->
+Screenshots use public pages; personal data is covered; dark theme.
 
 ## Features
 
-### Quick scan
-Tick catalogue items by type, name, price, missing or stale, then scan them.
+| Feature | What you get |
+| --- | --- |
+| **Quick scan** | Tick catalogue items by type, name, price, missing or stale, then scan them. |
+| **Lists** | Items you track: add by ID, URL, name or page, filter, tick and scan. |
+| **Hunt** | Find listings with the stats you want, by class, kind, type, level and name. |
+| **Dock: progress, results and log** | One dock with percent, items and time left; errors are kept and show in the log, with a Retry button, and a version line with a Refresh button that compares the extension with the hub. |
+| **Reading the sites** | Reads only the fields the hub needs and never saves whole pages. Works on cozy.markets, meso.watch, meowdb, kerning.gg, g2g, ClassicRank and nexon.com, each with its own panel. |
+| **Item charts** | When a cozy.markets item page holds a chart, the extension reads the chart library's own data (Chart.js, Highcharts, ECharts, ApexCharts, Plotly; SVG lines only as a last resort) in the page on its secret channel and files the ser. |
+| **UI scale** | One slider from 50 to 300 percent that applies to every surface. |
 
-<img src="docs/screenshots/03-quick-scan.png" width="216" alt="Quick scan tab">
+<details>
+<summary><b>Feature screenshots (7)</b></summary>
+<br>
 
-### Lists
-Items you track: add by ID, URL, name or page, filter, tick and scan.
+**Quick scan**
 
-<img src="docs/screenshots/04-lists.png" width="216" alt="Lists tab">
+<img src="docs/screenshots/03-quick-scan.png" width="900" alt="Quick scan">
 
-### Hunt
-Find listings with the stats you want, by class, kind, type, level and name.
+**Lists**
 
-<img src="docs/screenshots/05-hunt.png" width="216" alt="Hunt tab">
+<img src="docs/screenshots/04-lists.png" width="900" alt="Lists">
 
-### Dock: progress, results and log
-One dock with percent, items and time left; errors are kept and show in the log, with a Retry button, and a version line with a Refresh button that compares the extension with the hub. The log has two filters: a level select (All, Info+, Warnings+, Errors) and a step select (every line, or only the lines of one job step, listed as the steps appear).
+**Hunt**
 
-<img src="docs/screenshots/02-console.png" width="216" alt="Console drawer with the live log">
+<img src="docs/screenshots/05-hunt.png" width="900" alt="Hunt">
 
-<img src="docs/screenshots/06-dock.png" width="216" alt="Dock header">
+**Dock: progress, results and log**
 
-### Reading the sites
-Reads only the fields the hub needs and never saves whole pages. Works on cozy.markets, meso.watch, meowdb, kerning.gg, g2g, ClassicRank and nexon.com, each with its own panel. Polite polling: one request per 1.2 seconds, backoff on 429 and 503, a poll at most every 30 minutes, and only what is newer than the hub already holds.
+<img src="docs/screenshots/02-console.png" width="900" alt="Dock: progress, results and log">
 
-### Item charts
-When a cozy.markets item page holds a chart, the extension reads the chart library's own data (Chart.js, Highcharts, ECharts, ApexCharts, Plotly; SVG lines only as a last resort) in the page on its secret channel and files the series under the item at the hub (`POST /api/site/item-charts`, table `item_chart_series`). No picture is taken. Opening an item page does it once; the hub job **Item charts** (`chart-data`) does it for items without a chart, one page every few seconds, with progress, Stop and Retry on the Jobs page. A page without such a chart sends nothing.
+**Dock: progress, results and log**
 
-### UI scale
-One slider from 50 to 300 percent that applies to every surface.
+<img src="docs/screenshots/06-dock.png" width="900" alt="Dock: progress, results and log">
 
-<img src="docs/screenshots/07-scale-100.png" width="251" alt="Panel at 100 % scale">
+**UI scale**
 
-<img src="docs/screenshots/08-scale-150.png" width="316" alt="Panel at 150 % scale">
+<img src="docs/screenshots/07-scale-100.png" width="900" alt="UI scale">
 
-<!-- credits:begin -->
+**UI scale**
 
-## Thanks and credits
+<img src="docs/screenshots/08-scale-150.png" width="900" alt="UI scale">
 
-MapleStory and all its art, sprites, icons and game data are by Nexon (originally Wizet). The game art and data used here were extracted from the MapleStory Classic client at `C:/Nexon/Library/maplestorycw` (client version 779, extracted 13 Dec 2026), with our own extractor, `msclassic/apps/hub/tools/wz` (a PKG1 `.wz` reader and an encrypted `.ms` pack reader; `ms-file.mjs` is ported from [WzComparerR2](https://github.com/Kagamia/WzComparerR2), MIT), by or1n. Used non-commercially; all rights belong to Nexon.
-
-Open source, and no credit is taken for any dataset. What the game client does not hold comes from players' sites, which belong to their makers. The extension reads public pages of [cozy.markets](https://cozy.markets/) (item sources and daily history, deals, shop stock without any shop or player name, market numbers; its Data API is not used), [meso.watch](https://meso.watch/), [meowdb](https://meowdb.com/msclassic), [kerning.gg](https://kerning.gg/), [g2g.com](https://www.g2g.com/), [ClassicRank](https://classicrank.com/) and [nexon.com](https://www.nexon.com/maplestory/) and sends only the declared fields to the hub. Thank you.
-<!-- credits:end -->
-
-
+</details>
 
 ## How it is built
+
+<img src="docs/diagrams/how-it-works.svg" width="900" alt="How MSClassic Market Export works">
+
+| Layer | How |
+| --- | --- |
+| **Extension** | Manifest V3, content script per site plus one service worker; Shadow DOM panel; no libraries |
+| **Back end** | Posts to the MSClassic hub on port 8770 through an allow-listed relay |
+| **Data** | Only declared fields are sent; whole pages are never saved. Market data is always read again |
+| **Speed** | Reads the page's own JSON where possible; static data already held is skipped; timers pause in hidden tabs |
+| **Safety** | `storage` and `alarms` permissions and the listed hosts only; 1.2 s between requests, `Retry-After` respected; device token on hub calls |
+| **Quality** | File and load-order checks run with every release |
+
+<details>
+<summary><b>Coding notes</b></summary>
+<br>
 
 - **Platform**: Manifest V3, plain JavaScript content scripts and one service worker (`background.js`). No build step, no libraries.
 - **Per-site panels**: `core.js` holds `SITE_LAYOUT`, so each site shows only its own panel and readers.
@@ -87,49 +87,35 @@ Open source, and no credit is taken for any dataset. What the game client does n
 - **Security**: permissions `storage` and `alarms` plus the listed hosts only; hub calls carry a device token; no page text is saved or sent.
 - **Tests**: file and load-order checks run from the hub via `node scripts/check.mjs`.
 
-
-## What each part uses from the shared helpers
-
-`core.js` creates the `MSC` namespace (DOM builder `h`, `put`, storage `getKey`/`setKey`, names and ids `clean`, `slug`, `itemIdOf`, constants). `fetch.js` adds the polite fetching (`siteFetch`, `getJson`, `gate`, `pool`, item and list page readers). `ids.js` is not a library: it runs only on kerning.gg, reads that site's public item index once a day and posts it to the hub with its own call, so no other part uses it. Only the names a part reads from `core.js` and `fetch.js` are listed (the hub relay, console, passive and need helpers have their own files). Parts that list none read through the other helpers or stand alone.
-
-| Part | From `core.js` | From `fetch.js` | From `ids.js` |
-| --- | --- | --- | --- |
-| `site-cozy.js` | `MAX_PAGES`, `WINDOW_SECONDS`, `getKey`, `setKey` | `checkpoint`, `getJson` | no |
-| `site-meowdb.js` | `PREFS_KEY`, `getKey`, `sleep` | `PACE`, `jobBanner`, `siteFetch` | no |
-| `site-mesowatch.js` | `PREFS_KEY`, `clean`, `getKey`, `setKey` | none | no |
-| `jobs.js` | `MAX_PAGES`, `WINDOW_SECONDS`, `ctl`, `sleep` | `JOB_SAY`, `PACE`, `checkpoint`, `fetchItemPage`, `getJson`, `jobBanner`, `pool`, `rateLimit`, `siteFetch` | no |
-| `passive.js` | `PREFS_KEY`, `ago`, `clean`, `getKey` | none | no |
-| `banner.js` | `siteLayout` | none | no |
-| `panel.js` | `CATALOG_KEY`, `CATEGORIES`, `PREFS_KEY`, `SEED`, `ago`, `ctl`, `genderOfId`, `getKey`, `h`, `newItem`, `put`, `setKey`, `siteLayout` | `itemsOnThisPage`, `jobBanner` | no |
-| `panel-scan.js` | `DELAY_MS`, `WINDOW_SECONDS`, `ago`, `guessCategory`, `h`, `itemIdOf`, `newItem`, `put`, `sleep`, `slug` | `fetchItemPage`, `fmt`, `gate`, `getJson`, `itemsOnThisPage`, `siteFetch`, `usualOf`, `walkListPages` | no |
-| `panel-hunt.js` | `ago`, `ctl`, `genderOfId`, `getKey`, `h`, `put`, `setKey` | `gate`, `pool`, `siteFetch` | no |
-| `panel-quick.js` | `CATEGORIES`, `ago`, `getKey`, `h`, `put` | `itemsOnThisPage` | no |
-| `panel-view.js` | `h` | none | no |
-| `console.js` | `ctl`, `h`, `put`, `siteLayout` | `requestsView` | no |
-| `cozy-pages.js` | none | `getJson`, `jobBanner` | no |
-| `need.js` | `getKey`, `setKey` | none | no |
-| `feedback.js` | none | none | no |
-| `relay.js` | `HUB` | none | no |
-| `fetch.js` | `DELAY_MS`, `clean`, `ctl`, `guessCategory`, `itemIdOf`, `sleep` | none | no |
-| `ids.js` | none | none | itself (own hub call) |
-| `kerning.js` | none | none | no |
-| `g2g.js` | none | none | no |
-| `nexon.js` | none | none | no |
-| `classicrank.js` | none | none | no |
+</details>
 
 ## Run
 
-Chrome: `chrome://extensions`, Developer mode, Load unpacked, pick this folder. Start the hub first.
+1. Start the hub.
+2. Open `chrome://extensions`, turn on **Developer mode**.
+3. **Load unpacked** and pick this folder.
 
-## Related repos
+## Security
 
-| Repo | Relation |
-| --- | --- |
-| [or1ns-web-apps](https://github.com/or1n/or1ns-web-apps) | umbrella: links every repo |
-| [or1ns-web-msclassic-hub](https://github.com/or1n/or1ns-web-msclassic-hub) | receives what the extension reads |
+No personal data is read or kept in the repository.
 
-## Security and licence
+Report a problem privately through this repository's GitHub security advisories.
 
-Personal data stays on the PC and is never committed. Code is (c) or1n under the Attribution License in [LICENSE](LICENSE).
+## Related
 
-## Rules for changes
+**MSClassic suite:** [Hub](https://github.com/or1n/or1ns-web-msclassic-hub) · [Sin Builder](https://github.com/or1n/or1ns-web-msclassic-sin-builder) · [Scroll Lab](https://github.com/or1n/or1ns-web-msclassic-scroll-lab) · [Market](https://github.com/or1n/or1ns-web-msclassic-market) · [NX Portfolio](https://github.com/or1n/or1ns-web-msclassic-nx-portfolio) · [Maple Watch](https://github.com/or1n/or1ns-web-msclassic-maple-watch) · [MWatch](https://github.com/or1n/or1ns-web-msclassic-mwatch) · [Tray](https://github.com/or1n/or1ns-web-msclassic-tray)
+
+[All repositories](https://github.com/or1n/or1ns-web-apps) · [Shared UI library](https://github.com/or1n/or1ns-web-shared)
+
+## Credits and licence
+
+MapleStory and its art, sprites, icons and game data are by **Nexon** (originally Wizet). Used non-commercially, as a fan project not affiliated with or endorsed by Nexon.
+
+Community data comes from [cozy.markets](https://cozy.markets/), [meso.watch](https://meso.watch/), [meowdb](https://meowdb.com/msclassic), [kerning.gg](https://kerning.gg/), [g2g.com](https://www.g2g.com/), [ClassicRank](https://classicrank.com/), [nexon.com](https://www.nexon.com/maplestory/) and belongs to its makers. Thank you.
+
+Code and design by or1n. Licensed under the [Attribution License](LICENSE); third-party material is listed in [CREDITS.md](CREDITS.md).
+
+<!-- shared:begin -->
+> [!NOTE]
+> **How this is made.** I'm a software developer (or1n). I build and learn in the open and use AI coding assistants, mainly Claude (Anthropic), to draft, review and explain code. I design, test and decide every change myself.
+<!-- shared:end -->
