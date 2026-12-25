@@ -23,20 +23,24 @@
   for (const k of [ERRKEY, "msc.dock.pos"]) { try { const v = localStorage.getItem(k); if (v != null) { xstore.get(k).then((have) => { if (have == null) xstore.set(k, JSON.parse(v)); }); localStorage.removeItem(k); } } catch { /* blocked */ } }
   try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k?.startsWith("msc.pos.")) { const v = localStorage.getItem(k); xstore.set(k, JSON.parse(v)); localStorage.removeItem(k); } } } catch { /* blocked */ }
   let savedErrors = [];
-  xstore.get(ERRKEY).then((old) => { savedErrors = Array.isArray(old) ? old : []; for (const e of savedErrors) LOGS.unshift({ t: new Date(e.t), level: "error", msg: String(e.msg) }); });
+  xstore.get(ERRKEY).then((old) => { savedErrors = Array.isArray(old) ? old : []; LOGS.unshift(...savedErrors.map((e) => ({ t: new Date(e.t), level: "error", msg: String(e.msg) }))); });
   let conOpenState = false;
   // Lines wait here and go to the hub every 3 s (and when the page is hidden), so the full log is on disk to read.
-  const SHIP = []; let shipT = null;
+  const SHIP = []; let shipT = null, shipWait = 3000;   // doubles while the hub is off, up to 5 minutes
   function ship(e, data) {
     SHIP.push({ t: e.t.toISOString(), level: e.level, msg: e.msg, host: location.hostname, page: location.pathname + location.search, step: CUR_STEP || null, data: data ?? undefined, v: EXT_VERSION });
     if (SHIP.length > 5000) SHIP.splice(0, SHIP.length - 5000);
-    if (!shipT) shipT = setTimeout(flushLog, 3000);
+    if (!shipT) shipT = setTimeout(flushLog, shipWait);
   }
   async function flushLog() {
     shipT = null; if (!SHIP.length) return;
     const lines = SHIP.splice(0, 1000);
-    try { const r = await hubCall("/api/ext-log", "POST", { lines }); if (!r?.ok) SHIP.unshift(...lines); } catch { SHIP.unshift(...lines); }
-    if (SHIP.length && !shipT) shipT = setTimeout(flushLog, 3000);
+    let ok = false;
+    try { ok = !!(await hubCall("/api/ext-log", "POST", { lines }))?.ok; } catch { /* hub off */ }
+    if (!ok) SHIP.unshift(...lines);
+    shipWait = ok ? 3000 : Math.min(300000, shipWait * 2);
+    if (SHIP.length > 5000) SHIP.splice(0, SHIP.length - 5000);
+    if (SHIP.length && !shipT && (ok || !document.hidden)) shipT = setTimeout(flushLog, shipWait);   // a hidden tab waits for its next line
   }
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushLog(); });
   let CUR_STEP = "";
@@ -58,7 +62,6 @@
     paintConsole();
     if (level === "error") { openConsole(true); emitChange(); }
   }
-  document.addEventListener("msc-log", (ev) => { try { log(ev.detail?.level || "info", ev.detail?.msg || ""); } catch { /* ignore */ } });
   // The console is part of the dock now: its log opens inside the same card (one place for everything the extension says).
   function ensureConsole() { if (!bannerHost && document.documentElement) dockBuild(); }
   const fmtLine = (e) => `${e.t.toLocaleTimeString("en-GB")} ${e.level.toUpperCase().padEnd(5)} ${e.msg}`;
@@ -70,7 +73,13 @@
   const SITE = MSC.siteLayout || { label: location.hostname, gathers: "", logRe: /./, logOnly: false };
   let siteOnly = !!SITE.logOnly;
   const shownLogs = () => LOGS.filter((e) => (RANK[e.level] ?? 1) >= lvMin && globalThis.MSCUiPure.stepPasses(e, stepSel) && (!siteOnly || e.level === "error" || SITE.logRe.test(e.msg)));
+  // many lines in one frame repaint once
+  let paintQueued = false;
   function paintConsole() {
+    if (paintQueued) return; paintQueued = true;
+    requestAnimationFrame(() => { paintQueued = false; paintNow(); });
+  }
+  function paintNow() {
     ensureConsole(); if (!dock) return;
     dock.logBtn.textContent = `Log (${LOGS.length})`; if (dock.ttl) dock.ttl.textContent = att ? `Console · ${SITE.label} · ${shownLogs().length} lines · ${SITE.gathers}` : `MSClassic · ${SITE.label}`;
     if (dock.site) { dock.site.textContent = siteOnly ? `${SITE.label} only` : "All lines"; dock.site.title = siteOnly ? "Showing only the lines of this site's reader: click for every line" : `Showing every line: click for only the lines of ${SITE.label} (${SITE.gathers})`; dock.site.hidden = !SITE.logRe || SITE.logRe.source === "."; }
@@ -138,7 +147,7 @@
     dock.box.style.left = x + "px"; dock.box.style.top = y + "px"; dock.box.style.right = "auto"; dock.box.style.bottom = "auto";
   }
   // the dock palette (dark, light, accents) as hex digits: console.css uses them as var(--x<hex>)
-  const DOCK_COLOURS = ["151718", "1b1e20", "202325", "272b2e", "3a4048", "e6e3de", "9aa2ae", "f0952e", "96c79c", "c7b073", "e07a7a", "f3e7cf", "ead9b8", "fffaf0", "f6ebd3", "d9b98a", "3b2410", "7a5d3c", "e0761f", "366341", "6b592f", "a83232", "1a1206"];
+  const DOCK_COLOURS = ["151718", "1b1e20", "202325", "272b2e", "3a4048", "e6e3de", "9aa2ae", "f0952e", "96c79c", "c7b073", "e07a7a", "f3e7cf", "ead9b8", "fffaf0", "f6ebd3", "d9b98a", "3b2410", "6b4f2f", "e0761f", "366341", "6b592f", "a83232", "1a1206"];
   const cssFromWorker = (name) => new Promise((ok, no) => { try { chrome.runtime.sendMessage({ type: "msc-css", name }, (r) => (r && typeof r.css === "string" ? ok(r.css) : no(new Error("the worker sent no style sheet")))); } catch (e) { no(e); } });
   function dockBuild() {
     bannerHost = document.createElement("div"); bannerHost.id = "msc-banner-host"; bannerHost.attachShadow({ mode: "open" }); document.documentElement.appendChild(bannerHost);

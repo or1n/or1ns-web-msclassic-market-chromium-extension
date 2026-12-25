@@ -49,6 +49,7 @@
   };
   const gameIdOfRow = (r) => { const m = /^[a-z]{1,12}:0*(\d{1,10})$/i.exec(r.id); return m ? Number(m[1]) : null; };
   let listSent = "", listBusy = false;
+  const hashText = (t) => { let a = 7; for (let i = 0; i < t.length; i++) a = (Math.imul(a, 31) + t.charCodeAt(i)) | 0; return t.length + "." + (a >>> 0); };
   async function fileList(world, json) {
     const arr = Array.isArray(json) ? json : biggestRows(json);
     // every row on the page is read and sent. Row by row: average-type fields (price, p25, p75, trend, askMedian) only when the hub's newest for the item is at
@@ -62,7 +63,7 @@
       return P.avgDue(pm.get(gid)?.ts) ? { ...r, history: hist } : { ...r, history: hist, price: null, p25: null, p75: null, trend: null, askMedian: null, noAvg: true };
     });
     if (!rows.length || listBusy) return null;
-    const sig = world + ":" + full.length + ":" + full.map((r) => r.price).reduce((a, b) => (a * 31 + b) % 1000003, 7);
+    const sig = world + ":" + full.length + ":" + hashText(JSON.stringify(full));   // every sent field: a change in sold, asks or history counts
     if (sig === listSent) return null;   // the very same list again (the page reloads it): nothing new
     listBusy = true;
     try {
@@ -75,7 +76,7 @@
       await MSC.setKey(LIST_KEY, { at: Date.now(), world, rows: rows.length, filed, unmatched, ok: true });
       log("ok", `meso.watch ${world} list: ${filed} of ${rows.length} items filed${unmatched ? `, ${unmatched} not matched to a hub item` : ""}`);
       return { filed, unmatched };
-    } catch { await MSC.setKey(LIST_KEY, { at: Date.now(), world, rows: rows.length, ok: false }); return null; }
+    } catch { await MSC.setKey(LIST_KEY, { at: Date.now(), world, rows: rows.length, ok: false }); return false; }
     finally { listBusy = false; }
   }
   let listSeen = false;
@@ -91,7 +92,7 @@
       const inm = ss?.etag, ims = ss?.last_modified;
       const resp = await fetch("/data/markets/Windia/list.json", { credentials: "same-origin", headers: { ...(inm ? { "If-None-Match": inm } : {}), ...(ims && !inm ? { "If-Modified-Since": ims } : {}) } });
       const ra = Number(resp.headers.get("retry-after"));
-      if (resp.ok) { listSeen = true; await fileList("Windia", await resp.json()); }
+      if (resp.ok) { listSeen = true; if ((await fileList("Windia", await resp.json())) === false) return; }   // not taken: the ETag is not reported, so the list is read again
       await call("/api/source-state", "POST", { source: "meso.watch", status: resp.status, etag: resp.headers.get("etag") || undefined, last_modified: resp.headers.get("last-modified") || undefined, changed: resp.ok, retry_after_s: Number.isFinite(ra) && ra > 0 ? ra : undefined });
     } catch { /* site off: the page's own load is used next time */ }
   }, 8000);
@@ -110,8 +111,8 @@
     if (recent) {
       const rows = Array.isArray(e.data.json?.rows) ? e.data.json.rows.filter((r) => r && typeof r.id === "string" && Number(r.price) > 0).slice(0, 5000).map((r) => ({ id: r.id.slice(0, 30), price: Math.round(Number(r.price)), qty: Number.isFinite(Number(r.qty)) ? Number(r.qty) : 1, channel: r.channel ?? null, room: r.room ?? null, seller: typeof r.seller === "string" ? r.seller.slice(0, 40) : null, map: typeof r.map === "string" ? r.map.slice(0, 80) : null, seen: typeof r.seen === "string" ? r.seen.slice(0, 40) : null })) : [];
       if (rows.length && Date.now() - (recentAt.get(recent[1]) || 0) > 5 * 60000) {
-        recentAt.set(recent[1], Date.now());
-        try { const res = await sendToHub("/api/mesowatch/recent", { world: recent[1].slice(0, 40), rows }); log("ok", `meso.watch recent ${recent[1]}: ${res.listings ?? 0} listings of ${res.items ?? 0} items saved (${res.skipped ?? 0} rows skipped: not in the game files)`); } catch { /* hub off */ }
+        const before = recentAt.get(recent[1]) || 0; recentAt.set(recent[1], Date.now());
+        try { const res = await sendToHub("/api/mesowatch/recent", { world: recent[1].slice(0, 40), rows }); log("ok", `meso.watch recent ${recent[1]}: ${res.listings ?? 0} listings of ${res.items ?? 0} items saved (${res.skipped ?? 0} rows skipped: not in the game files)`); } catch { recentAt.set(recent[1], before); /* hub off: sent again */ }
       }
       return;
     }
@@ -122,7 +123,7 @@
       const sig = rows.map((r) => [r.price, r.qty, r.channel, r.room, r.seller].join("|")).join(";");
       if (rows.length && liveSig.get(live[1]) !== sig) {
         liveSig.set(live[1], sig); if (liveSig.size > 200) liveSig.delete(liveSig.keys().next().value);
-        try { const res = await sendToHub("/api/mesowatch/item", { id: live[1], rows }); log("ok", `meso.watch live ${live[1]}: ${res.listings ?? 0} listings saved${res.matched === false ? " (item not in the game files: skipped)" : ""}`); } catch { /* hub off */ }
+        try { const res = await sendToHub("/api/mesowatch/item", { id: live[1], rows }); log("ok", `meso.watch live ${live[1]}: ${res.listings ?? 0} listings saved${res.matched === false ? " (item not in the game files: skipped)" : ""}`); } catch { liveSig.delete(live[1]); /* hub off: sent again */ }
       }
       return;
     }
@@ -148,7 +149,7 @@
     log("info", `meso.watch data ${path}: ${arr.length} rows, ${pts.length} readable (fields: ${Object.keys(arr[0] || {}).join(", ").slice(0, 160)})`);
     // an item's sold list (item/<type>_<game id>.json): the sold rows go straight into the hub's sales, once per page per visit
     const sold = /\/item\/([a-z]+_\d+)\.json$/i.exec(path);
-    if (sold && !mesoSeen.has(path)) { mesoSeen.add(path); let soldMark = null; try { soldMark = (await MSC.marks("meso.watch", "sales")).get(String(Number(/_0*(\d+)$/.exec(sold[1])?.[1]))); } catch { /* none: all rows */ } try { const res = await sendToHub("/api/mesowatch/sold", { id: sold[1], rows: MSC.pure.rowsSince(arr.slice(0, 50000), soldMark, { tsOf: (r) => r && r.time, sigOf: (r) => r && "mw:" + (r.id || [r.time, r.price, r.seller].join("|")) }) }); if (res && res.added) log("ok", `meso.watch sold list ${sold[1]}: ${res.added} new sales filed`); } catch { /* hub off */ } }
+    if (sold && !mesoSeen.has(path)) { mesoSeen.add(path); let soldMark = null; try { soldMark = (await MSC.marks("meso.watch", "sales")).get(String(Number(/_0*(\d+)$/.exec(sold[1])?.[1]))); } catch { /* none: all rows */ } try { const res = await sendToHub("/api/mesowatch/sold", { id: sold[1], rows: MSC.pure.rowsSince(arr.slice(0, 50000), soldMark, { tsOf: (r) => r && r.time, sigOf: (r) => r && "mw:" + (r.id || [r.time, r.price, r.seller].join("|")) }) }); if (res && res.added) log("ok", `meso.watch sold list ${sold[1]}: ${res.added} new sales filed`); } catch { mesoSeen.delete(path); /* hub off: sent again */ } }
     if (!pts.length) return;
     try {
       const res = await sendToHub("/api/price-points", { source: "meso.watch", captured_at: new Date().toISOString(), context: { url: location.href, complete: pts.length >= 200 }, points: pts });

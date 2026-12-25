@@ -3,7 +3,7 @@
   const MSC = globalThis.MSC;
   if (!MSC) return;   // core.js stopped early (a local app page): nothing to do here
   const {
-    PREFS_KEY, banner, getKey, hideBanner, hubCall, sendToHub, siteFetch, sleep,
+    PREFS_KEY, banner, checkpoint, ctl, getKey, hideBanner, hubCall, nap, sendToHub, siteFetch, sleep,
     statusBar,
   } = MSC;
   MSC.pageChannel.on(async (e) => {
@@ -18,6 +18,7 @@
   let worldText = null;
   async function fullHistory(givenId, quiet) {
     const id = givenId || (location.pathname.match(/\/item-db\/(\d+)/) || [])[1]; if (!id) return null;
+    const was = ctl.stopped;
     try {
       if (worldText === null) { const wr = await siteFetch("/msclassic/api/me/market-world", { credentials: "include" }); worldText = wr.ok ? await wr.text() : ""; }
       const wt = worldText;
@@ -28,10 +29,10 @@
       let r = null;
       for (let t = 0; t < 4; t++) {      // slow down and try again when meowdb says "too many requests" or has a hiccup
         try { r = await siteFetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=${days}&interval=day&source=split`, { credentials: "include" }); }
-        catch { await sleep(300000); continue; }
+        catch { await nap(300000, was); continue; }
         const slow = r.status === 429 || r.status === 503 || r.status === 403;
         if (r.ok || (r.status < 500 && !slow)) break;
-        await sleep(Math.max(5000, (MSC.PACE?.delay || 1000) * 5) * (t + 1));
+        await nap(Math.max(5000, (MSC.PACE?.delay || 1000) * 5) * (t + 1), was);
       }
       if (!r.ok) { fullHistory.lastError = `meowdb answered HTTP ${r.status} for item ${id}`; return null; }
       const json = await r.json();
@@ -65,14 +66,17 @@
   let fillCrates = () => {};
   // every crate that is not complete yet, one after another (finished items are skipped)
   async function crateAll() {
+    ctl.stopped = false;
     const r = await hubCall("/api/crate-queue", "GET");
     if (!r.ok) return statusBar.show("Scan all missing: the hub has no crate list yet", null, "bad");
     const todo = r.json.crates.filter((c) => !c.complete && c.todo > 0);
     if (!todo.length) return statusBar.idle("Every crate is DONE: nothing missing", "ok");
-    for (const [n, c] of todo.entries()) { statusBar.clear(); statusBar.log(`Crate ${n + 1} of ${todo.length}: ${c.crate}`); await crateWalk(c.i); await sleep(500); }
+    for (const [n, c] of todo.entries()) { if (ctl.stopped) return statusBar.idle("Stopped: what was read is kept", "warn"); statusBar.clear(); statusBar.log(`Crate ${n + 1} of ${todo.length}: ${c.crate}`); await crateWalk(c.i, false, true); await sleep(500); }
     statusBar.idle(`All missing crate items scanned (${todo.length} crates)`, "ok");
   }
-  async function crateWalk(index, force) {
+  async function crateWalk(index, force, inAll = false) {
+    if (!inAll) ctl.stopped = false;
+    const release = MSC.holdReload();
     try {
       if (index == null || index === "") throw new Error("pick a crate in the list first");
       const q = await hubCall("/api/crate-queue?i=" + Number(index) + (force ? "&all=1" : ""), "GET");
@@ -80,11 +84,12 @@
       if (!q.ok || !q.json.urls.length) throw new Error("no item pages known for this crate yet: capture meowdb.com/msclassic/item-db/all first");
       const ids = q.json.urls.map((u) => u.split("item-db/")[1]).filter(Boolean);
       statusBar.clear(); statusBar.log(`${q.json.crate}: price history of ${ids.length} items${q.json.skipped ? ` (${q.json.skipped} already done, skipped)` : ""}${q.json.missing.length ? `, ${q.json.missing.length} items without a meowdb page yet` : ""}`);
-      let next = 0, done = 0, filed = 0, empty = 0, stop = false;
-      const worker = async () => { while (!stop && next < ids.length) { const id = ids[next++]; const r = await fullHistory(id, true); if (r && r.filed) filed++; else empty++; done++; statusBar.show(`History: ${done} of ${ids.length} items (${filed} filed)`, 100 * done / ids.length, "busy"); await sleep(250); } };
+      let next = 0, done = 0, filed = 0, empty = 0;
+      const worker = async () => { while (next < ids.length && !(await checkpoint())) { const id = ids[next++]; const r = await fullHistory(id, true); if (r && r.filed) filed++; else empty++; done++; statusBar.show(`History: ${done} of ${ids.length} items (${filed} filed)`, 100 * done / ids.length, "busy"); await sleep(250); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
       statusBar.idle(`Crate done: ${filed} items filed, ${empty} not filed${empty && fullHistory.lastError ? ` (last problem: ${fullHistory.lastError})` : ""}`, empty ? "warn" : "ok"); fillCrates();
     } catch (err) { statusBar.show("Crate prices: " + err.message, null, "bad"); }
+    finally { release(); }
   }
 
   // what the other parts use

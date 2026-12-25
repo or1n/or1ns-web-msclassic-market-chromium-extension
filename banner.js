@@ -32,6 +32,7 @@
   const EXTRA_SITES = new Set(["kerning.gg", "www.g2g.com", "www.nexon.com", "classicrank.com"]);
   let waited = 0;
   const startAll = () => {
+    if (MSC.siteLayout && !MSC.siteLayout.hasPanel) return;   // cdn.meowdb.com: no panel, jobs or passive reading is loaded there
     if (EXTRA_SITES.has(location.hostname)) {
       if (!MSC.initPanel && waited++ < 100) { setTimeout(startAll, 100); return; }
       if (MSC.siteLayout?.hasPanel) initPanel();

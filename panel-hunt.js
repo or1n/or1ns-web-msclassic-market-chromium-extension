@@ -2,7 +2,7 @@
 (() => {
   const MSC = globalThis.MSC;
   if (!MSC) return;
-  const { ago, gate, genderOfId, getHub, getKey, h, pool, put, sendToHub, setKey, siteFetch } = MSC;
+  const { ago, genderOfId, getHub, getKey, h, pool, put, sendToHub, setKey } = MSC;
   const captureListings = (...a) => MSC.captureListings(...a);
   const itemDetail = (...a) => MSC.itemDetail(...a);
   const listItems = (...a) => MSC.listItems(...a);
@@ -158,7 +158,7 @@
           if (r.listed_at && Date.parse(r.listed_at) < cutoff) continue;
           if (hf.slots === "clean" ? r.slots !== maxSlots : hf.slots ? !(r.slots >= Number(hf.slots)) : false) continue;
           const vals = rules.map((x) => (r.stats ? r.stats[x.stat] : undefined));
-          const ok = rules.map((x, i) => Number.isFinite(vals[i]) && vals[i] >= x.min);
+          const ok = rules.map((x, i) => MSC.logic.statOk(vals[i], x.op, x.min));
           if (!vals.some(Number.isFinite)) { noStat++; continue; }
           if (!rules.length || (hf.match === "any" ? ok.some(Boolean) : ok.every(Boolean))) hits.push({ it, r, vals, total: vals.reduce((a, v) => a + (Number.isFinite(v) ? v : 0), 0) });
         }
@@ -167,7 +167,7 @@
       if (sort === "stat") hits.sort((a, b) => b.total - a.total || a.r.price - b.r.price);
       if (sort === "newest") hits.sort((a, b) => Date.parse(b.r.listed_at || 0) - Date.parse(a.r.listed_at || 0) || a.r.price - b.r.price);
       const label = (x) => STATS.find(([k]) => k === x.stat)?.[1] || x.stat;
-      put($("#hResults"), hits.length ? hitTable(hits.slice(0, 100).map(({ it, r, vals }) => hitHtml({ name: it.name, lvl: it.lvl ?? "?", href: `https://cozy.markets/items/${it.id}`, r, line: h`${rules.map((x, i) => Number.isFinite(vals[i]) ? h`<span class="chip ${vals[i] >= x.min ? "good" : ""}">${label(x)} +${vals[i]}</span>` : "").filter(Boolean).flatMap((x, i) => (i ? [" ", x] : [x]))} ${r.slots ?? "?"} slots${r.qty > 1 ? " · ×" + r.qty : ""}` }))) : h`<div class="empty">No listing with ${rules.map((x) => `${(label(x))} ≥ +${x.min}`).join(hf.match === "any" ? " or " : " and ")} in the last ${winMs / 60000} min. Lower the numbers or widen the time.</div>`);
+      put($("#hResults"), hits.length ? hitTable(hits.slice(0, 100).map(({ it, r, vals }) => hitHtml({ name: it.name, lvl: it.lvl ?? "?", href: `https://cozy.markets/items/${it.id}`, r, line: h`${rules.map((x, i) => Number.isFinite(vals[i]) ? h`<span class="chip ${MSC.logic.statOk(vals[i], x.op, x.min) ? "good" : ""}">${label(x)} +${vals[i]}</span>` : "").filter(Boolean).flatMap((x, i) => (i ? [" ", x] : [x]))} ${r.slots ?? "?"} slots${r.qty > 1 ? " · ×" + r.qty : ""}` }))) : h`<div class="empty">No listing with ${rules.map((x) => `${(label(x))} ${x.op || ">="} +${x.min}`).join(hf.match === "any" ? " or " : " and ")} in the last ${winMs / 60000} min. Lower the numbers or widen the time.</div>`);
       const scannedWin = hunt.windowSec / 60;
       hs(`${hits.length} match(es) · ${hunt.items.length} items scanned (last ${scannedWin} min, ${ago(hunt.scannedAt)})${noStat ? ` · ${noStat} listings show none of these stats` : ""}${winMs / 60000 > scannedWin ? " · widen the scan window to see older listings: scan again" : ""}`, hits.length ? "ok" : "warn");
     }
@@ -186,13 +186,14 @@
       const lo = Number(hf.lvMin) || 0, hi = Number(hf.lvMax) || 0;
       setBusy(true); MSC.ctl.stopped = false; $("#hGo").disabled = true; $("#hStop").disabled = false; $("#hGo").classList.add("fb-busy"); $("#hGo").setAttribute("aria-busy", "true");
       const hJob = {}, P = MSC.ui.pure;
+      const release = MSC.holdReload();
       $("#hProg").classList.remove("hidden"); $("#hProg").removeAttribute("value");   // no total yet: moving bar
       hs(P.backendLabel({ action: "Asking cozy.markets which items match", target: "(item lists)" }));
       try {
         // 1) the lists, exactly as the site's own filters build them
         const found = new Map();
-        let li = 0;
-        for (const p of lists) { li++; for (const row of await listItems(p, (t) => hs(`List ${li}/${lists.length}: ${t}`))) found.set(row.id, row); }
+        let li = 0, cut = false, failed = 0;
+        for (const p of lists) { li++; const part = await listItems(p, (t) => hs(`List ${li}/${lists.length}: ${t}`)); cut = cut || !!part.partial; for (const row of part) found.set(row.id, row); }
         let items = [...found.values()].filter((x) => !(Number.isFinite(x.lvl) && ((hi && x.lvl > hi) || (lo && x.lvl < lo))));   // gender is applied below, once every item's game id is known
         // Gender: the game id of the item says who can wear it. Look it up for every item when it is not known yet (one small request each,
         // remembered), so a female top never slips through when you chose male.
@@ -203,7 +204,7 @@
           for (const x of items) {
             const c = ctx.catalog.find((q) => q.id === x.id);
             let gid = c?.game_id ?? gids[x.id];
-            if (gid == null) { hs(`Checking who can wear it ${++n}: ${x.name}`); try { gid = (await itemDetail(x.id)).game_id; } catch { /* unknown stays unknown */ } }
+            if (gid == null && !MSC.ctl.stopped) { hs(`Checking who can wear it ${++n}: ${x.name}`); try { gid = (await itemDetail(x.id)).game_id; } catch { /* unknown stays unknown */ } }
             if (gid != null) { gids[x.id] = gid; if (c) c.game_id = gid; }
             x.game_id = gid ?? null;
           }
@@ -218,8 +219,10 @@
         let done = 0;
         await pool(items, 4, async (row) => {
           if (MSC.ctl.stopped) return;   // Stop: the rest is skipped, what was read is kept and shown
-          const rows = await captureListings(row.id, () => {}, windowSec);
-          hunt.items.push({ id: row.id, name: row.name, game_id: row.game_id ?? null, lvl: row.lvl, sub: row.sub, cat: row.cat, usual: row.fm, rows, list: row });
+          let rows;
+          try { rows = await captureListings(row.id, () => {}, windowSec); }
+          catch (e) { if (!MSC.ctl.stopped) { failed++; MSC.log("warn", `hunt: ${row.name} not read (${e.message})`); } prog.value = ++done; return; }
+          hunt.items.push({ id: row.id, name: row.name, game_id: row.game_id ?? null, lvl: row.lvl, sub: row.sub, cat: row.cat, usual: row.fm, rows, list: row, partial: !!rows.partial });
           prog.value = ++done;
           { const inf = P.progressInfo({ done, total: items.length, startedAt: hT0 }); hs(`${P.backendLabel({ action: "Reading the listings of", count: items.length, noun: "items from cozy.markets" })}: ${row.name}\n${P.progressText(inf)}`); MSC.ui.progress(hJob, { done, total: items.length, label: `Hunt: reading listings, ${row.name}` }); }
         });
@@ -230,19 +233,24 @@
         let saved = "saved to the hub";
         hs(P.backendLabel({ action: "Saving", count: hunt.items.length, noun: "items with their listings to the hub" }));
         try {
-          await sendToHub("/api/ingest", {
+          // a listing set cut by Stop is shown here but never sent as the item's whole set
+          await MSC.sendIngest({
             format: "msclassic-market-v3", source: "cozy.markets", window: label, window_seconds: windowSec, captured_at: stamp, filter: { lists, max_level: hi || null },
-            items: hunt.items.map((h) => ({ item_id: h.id, item_name: h.name, category: null, site_category: h.cat, site_sub: h.sub, level: h.lvl, listings: h.rows })),
+            items: hunt.items.filter((h) => !h.partial).map((h) => ({ item_id: h.id, item_name: h.name, category: null, site_category: h.cat, site_sub: h.sub, level: h.lvl, listings: h.rows })),
           });
-          await sendToHub("/api/price-points", {
-            source: "cozy.markets", captured_at: stamp, context: { ...{ category: base.cat, sub: base.sub, job: base.job, crate: base.crate }, url: location.href, complete: !hf.name.trim() && !lo && !hi },
-            points: hunt.items.map((h) => ({ id: h.id, name: h.name, usual: h.list.fm ?? null, listed: h.list.count ?? null, sold: h.list.sold ?? null, trend: h.list.trend7 != null ? Math.round(h.list.trend7 * 1000) / 10 : null, last_seen: h.list.last_at ? ago(new Date(h.list.last_at * 1000).toISOString()) : null, icon: `https://cozy.markets/api/icons/${h.id}.png` })),
+          // usual prices of every list row read, filed under its own category, sub category and class
+          const groups = MSC.logic.listGroups(items);
+          const complete = lists.length === 1 && groups.length === 1 && !cut && !hf.name.trim() && !lo && !hi && want === "any";
+          for (const g of groups) await sendToHub("/api/price-points", {
+            source: "cozy.markets", captured_at: stamp, context: { category: g.category, sub: g.sub, job: g.job, crate: base.crate ?? null, url: location.href, complete },
+            points: g.rows.map((r) => ({ id: r.id, name: r.name, usual: r.fm ?? null, listed: r.count ?? null, sold: r.sold ?? null, trend: r.trend7 != null ? Math.round(r.trend7 * 1000) / 10 : null, last_seen: r.last_at ? ago(new Date(r.last_at * 1000).toISOString()) : null, icon: `https://cozy.markets/api/icons/${r.id}.png` })),
           });
           // item data (base stats, level, ranges, game id) once per item per week
           const seen = await getKey("msc.detail.v1", {});
           const need = hunt.items.filter((h) => !seen[h.id] || Date.now() - seen[h.id] > 7 * 86400000);
           let n = 0;
           await pool(need, 4, async (h) => {
+            if (MSC.ctl.stopped) return;
             hs(`${P.backendLabel({ action: "Reading item data for", count: need.length, noun: "items" })} (${++n} of ${need.length}): ${h.name}`);
             try { const d = await itemDetail(h.id); await sendToHub("/api/item-detail", d); seen[h.id] = Date.now(); } catch { /* next scan retries */ }
           });
@@ -250,26 +258,23 @@
           // icons the hub does not have yet
           const missing = new Set((await MSC.need("cozy.markets")).list("icons").map((e) => e[0]));
           for (const h of hunt.items.filter((x) => missing.has(x.id))) {
-            try {
-              await gate();
-              const blob = await (await siteFetch(`/api/icons/${h.id}.png`, { credentials: "same-origin" })).blob();
-              const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
-              await sendToHub(`/api/icons/${h.id}`, { data_base64: b64, source_url: `https://cozy.markets/api/icons/${h.id}.png` });
-            } catch { /* icon is optional */ }
+            if (MSC.ctl.stopped) break;
+            try { await MSC.uploadIcon(h.id); } catch { /* icon is optional */ }
           }
         } catch (hubErr) { saved = `hub not reachable, not saved (${hubErr.message})`; }
         // the catalogue list in this panel learns the scanned items too
-        for (const h of hunt.items) {
+        for (const h of hunt.items.filter((x) => !x.partial)) {
           const it = ctx.catalog.find((c) => c.id === h.id);
           if (it) { it.last_scanned = stamp; it.listings = h.rows.length; it.lowest = h.rows.length ? Math.min(...h.rows.map((r) => r.price)) : null; it.usual = h.usual ?? it.usual; }
         }
         await save(); render();
         renderHunt();
-        $("#hStatus").textContent += ` · ${saved}`;
+        $("#hStatus").textContent += ` · ${saved}${failed ? ` · ${failed} item(s) could not be read` : ""}`;
         MSC.ui.finish(hJob, `Hunt done: ${hunt.items.length} items read, ${saved}`, saved.startsWith("hub not") ? "warn" : "ok"); MSC.ui.flash($("#hResults"));
       } catch (err) {
         hs(`Stopped: ${err.message}`, "bad"); MSC.ui.finish(hJob, `Hunt stopped: ${err.message}`, "bad");
       } finally {
+        release();
         $("#hProg").classList.add("hidden");
         $("#hGo").disabled = false; $("#hStop").disabled = true; $("#hGo").classList.remove("fb-busy"); $("#hGo").removeAttribute("aria-busy");
         setBusy(false);
@@ -288,7 +293,7 @@
       } finally { setBusy(false); }
     });
     onClick("#places", "Saving categories", async () => {
-      setBusy(true);
+      setBusy(true); MSC.ctl.stopped = false;
       try { for (const cat of ["Equip", "Use", "Setup", "Etc", "Cash"]) { status(`Categories: ${cat}`); await listItems({ cat }, (t) => status(`${cat}: ${t}`)); } status("Item categories saved to the hub.", "ok"); }
       catch (err) { status(`Stopped: ${err.message}`, "bad"); } finally { setBusy(false); }
     });

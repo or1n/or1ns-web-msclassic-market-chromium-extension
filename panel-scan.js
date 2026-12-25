@@ -2,7 +2,7 @@
 (() => {
   const MSC = globalThis.MSC;
   if (!MSC) return;
-  const { DELAY_MS, WINDOW_SECONDS, ago, download, fetchItemPage, fmt, gate, guessCategory, h, itemIdOf, itemsOnThisPage, log, newItem, put, sendToHub, siteFetch, sleep, slug, usualOf, walkListPages } = MSC;
+  const { DELAY_MS, WINDOW_SECONDS, ago, download, fetchItemPage, fmt, guessCategory, h, itemIdOf, itemsOnThisPage, log, newItem, put, sleep, slug, usualOf, walkListPages } = MSC;
   const captureHistory = (...a) => MSC.captureHistory(...a);
   const captureListings = (...a) => MSC.captureListings(...a);
   const listItems = (...a) => MSC.listItems(...a);
@@ -79,18 +79,20 @@
     onClick("#listAll", "Reading the list", async () => {
       const params = MSC.listParams();
       const cat = params.cat || "", crate = params.crate || "";
-      setBusy(true);
+      setBusy(true); MSC.ctl.stopped = false;
+      const release = MSC.holdReload();
       try {
         if (cat) {
           const rows = await listItems(params, (t) => status(t));
           const n = addRows(rows, { cash: /cash/i.test(cat), crate });
           await save(); render();
-          return status(`Done: ${rows.length} items from this list (${n} new)${crate ? " (crate " + crate + ")" : ""}. Usual prices are stored; listings were not read.`, "ok");
+          return status(`${rows.partial ? "Stopped early" : "Done"}: ${rows.length} items from this list (${n} new)${crate ? " (crate " + crate + ")" : ""}. Usual prices are stored; listings were not read.`, "ok");
         }
         // no list filter in the address: walk the pager as before
         const links = await walkListPages((t) => status(t));
         let n = 0;
         for (const x of links) {
+          if (await MSC.checkpoint()) break;
           status(`Reading usual price ${n + 1}/${links.length}: ${x.name || x.id}`);
           let page = null;
           try { page = await fetchItemPage(x.id); } catch { /* keep the id; the next scan reads it */ }
@@ -104,7 +106,7 @@
         status(`Done: ${n} items from ${links.length ? "this list" : "no list"}. Usual prices are stored; listings were not read.`, "ok");
       } catch (err) {
         status(`Stopped: ${err.message}`, "bad");
-      } finally { setBusy(false); }
+      } finally { release(); setBusy(false); }
     });
     $("#all").addEventListener("click", () => { shown().forEach((it) => selected.add(it.id)); render(); });   // only what the filters show
     $("#none").addEventListener("click", () => { selected.clear(); render(); });
@@ -147,12 +149,8 @@
       try {
         const missing = new Set((await MSC.need("cozy.markets")).list("icons").map((e) => e[0]));
         for (const id of ids.filter((x) => missing.has(x))) {
-          try {
-            await gate();
-            const blob = await (await siteFetch(`/api/icons/${id}.png`, { credentials: "same-origin" })).blob();
-            const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
-            await sendToHub(`/api/icons/${id}`, { data_base64: b64, source_url: `https://cozy.markets/api/icons/${id}.png` });
-          } catch { /* an icon is optional */ }
+          if (MSC.ctl.stopped) break;
+          try { await MSC.uploadIcon(id); } catch { /* an icon is optional */ }
         }
       } catch { /* hub off */ }
     }
@@ -161,17 +159,21 @@
       if (!ids.length) return status("Tick at least one item first.", "warn");
       if (scanning) return status("A scan is already running.", "warn");
       scanning = true;
-      setBusy(true);
+      setBusy(true); MSC.ctl.stopped = false;
+      const release = MSC.holdReload();
       const out = [];
       const cheap = [];
       const prog = $("#prog");
       prog.max = ids.length; prog.value = 0;
       try {
-        for (const id of ids) {
+        let failure = null;
+        try { for (const id of ids) {
+          if (await MSC.checkpoint()) break;
           status(`${out.length + 1}/${ids.length}: reading item ${id}`);
           const page = await fetchItemPage(id);
           await sleep(DELAY_MS);
           const rows = await captureListings(id, (t) => status(t));
+          if (rows.partial) break;   // cut by Stop: never saved as this item's whole set
           const it = ctx.catalog.find((x) => x.id === id) || newItem({ id, name: page.item_name });
           const lows = rows.map((r) => r.price).filter((p) => Number.isFinite(p) && p > 0);
           Object.assign(it, { name: page.item_name, category: it.category || page.category, last_scanned: new Date().toISOString(), lowest: lows.length ? Math.min(...lows) : null, listings: rows.length });
@@ -183,28 +185,35 @@
           out.push({ ...page, category: it.category, listings_window: "24 hours", captured_listings: rows.length, captured_at: new Date().toISOString(), listings: rows });
           prog.value = out.length;
           await sleep(DELAY_MS);
-        }
+        } } catch (e) { failure = e; }
+        const halted = failure || MSC.ctl.stopped;
         await save();
-        selected.clear();
+        if (!halted) selected.clear();
         renderCheap(cheap, out.length);
         render();
         const payload = { format: "msclassic-market-v3", source: location.hostname, window: "24 hours", window_seconds: WINDOW_SECONDS, captured_at: new Date().toISOString(), items: out };
         const listings = out.reduce((a, b) => a + b.listings.length, 0);
+        const why = failure ? `Stopped: ${failure.message}. ` : halted ? "Stopped. " : "";
+        if (!out.length) return status(`${why}Nothing was read.`, halted ? "bad" : "warn");
         try {
-          const res = await sendToHub("/api/ingest", payload);
+          const res = await MSC.sendIngest(payload);
           status(`Saved to the hub: ${out.length} item(s), ${listings} listings (${res.saved.length} files).`, "ok");
-          await uploadMissingIcons(out.map((o) => o.item_id).filter(Boolean));
-          let sold = 0; for (const o of out) { try { status(`History: ${o.item_name}`); sold += await captureHistory(o.item_id); } catch { /* history is optional */ } }
-          status(`Saved to the hub: ${out.length} item(s), ${listings} listings, ${sold} sales seen.`, "ok");
+          let sold = 0;
+          if (!halted) {
+            await uploadMissingIcons(out.map((o) => o.item_id).filter(Boolean));
+            for (const o of out) { if (MSC.ctl.stopped) break; try { status(`History: ${o.item_name}`); sold += await captureHistory(o.item_id); } catch { /* history is optional */ } }
+          }
+          status(`${why}Saved to the hub: ${out.length} item(s), ${listings} listings, ${sold} sales seen.`, why ? "warn" : "ok");
         } catch {
           const stamp = new Date().toISOString().replace(/[:.]/g, "-");
           download(out.length === 1 ? `cozy-${out[0].item_id}-${slug(out[0].item_name)}-24h-${stamp}.json` : `cozy-scan-${out.length}-items-24h-${stamp}.json`, JSON.stringify(payload, null, 2));
           status(`Hub not reachable, saved a file instead: ${listings} listings.`, "warn");
         }
       } catch (err) {
-        status(`Stopped: ${err.message}. Items finished before this are kept.`, "bad");
+        status(`Stopped: ${err.message}.`, "bad");
         await save(); render();
       } finally {
+        release();
         scanning = false;
         setBusy(false);
       }

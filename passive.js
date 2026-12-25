@@ -74,7 +74,7 @@
       const res = await sendToHub("/api/price-points", { source, captured_at: new Date().toISOString(), context: { category: p.cat ?? null, sub: p.sub ?? null, job: p.job ?? null, crate: p.crate ?? null, url: location.href, complete: false }, points: rows });
       if (meso) document.dispatchEvent(new CustomEvent("msc-meso-saved", { detail: { names: rows.map((r) => r.name) } }));
       if (meso) { banner(`MSClassic: ${res.saved} meso.watch prices saved${res.unmatched ? ` (${res.unmatched} not matched to a known item)` : ""}.`, { kind: "ok" }); setTimeout(hideBanner, 2500); }
-    } catch { /* hub off */ }
+    } catch { if (lastSig === sig) lastSig = ""; /* hub off: sent again at the next page change */ }
   }
   function startPassive() {
     // Throttled: one read per burst of page changes (400 ms on meso.watch, 1.8 s on cozy.markets), none while the tab is hidden; coming back to the tab reads once.

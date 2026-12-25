@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.40.68",
+  "version": "0.40.69",
   "description": "Reads public MapleStory market pages (cozy.markets, meso.watch, meowdb and more) into your local MSClassic hub.",
   "permissions": [
     "storage",
@@ -57,6 +57,7 @@
         "panel-scan.js",
         "panel-hunt.js",
         "panel-quick.js",
+        "panel-store.js",
         "panel.js",
         "jobs.js",
         "cozy-pages.js"
@@ -91,6 +92,7 @@
         "panel-scan.js",
         "panel-hunt.js",
         "panel-quick.js",
+        "panel-store.js",
         "panel.js",
         "jobs.js"
       ],
@@ -124,6 +126,7 @@
         "panel-scan.js",
         "panel-hunt.js",
         "panel-quick.js",
+        "panel-store.js",
         "panel.js",
         "jobs.js"
       ],
@@ -170,6 +173,7 @@
         "panel-scan.js",
         "panel-hunt.js",
         "panel-quick.js",
+        "panel-store.js",
         "panel.js",
         "ids.js",
         "kerning.js"
@@ -202,6 +206,7 @@
         "panel-scan.js",
         "panel-hunt.js",
         "panel-quick.js",
+        "panel-store.js",
         "panel.js",
         "g2g.js"
       ],
@@ -233,6 +238,7 @@
         "panel-scan.js",
         "panel-hunt.js",
         "panel-quick.js",
+        "panel-store.js",
         "panel.js",
         "nexon.js"
       ],
@@ -264,6 +270,7 @@
         "panel-scan.js",
         "panel-hunt.js",
         "panel-quick.js",
+        "panel-store.js",
         "panel.js",
         "classicrank.js"
       ],

@@ -24,17 +24,20 @@
   };
   async function captureListings(id, onStatus, windowSeconds = WINDOW_SECONDS, maxPages = MAX_PAGES) {
     const rows = [];
-    let page = 1, pages = 1;
+    let page = 1, pages = 1, partial = false;
     do {
-      if (await checkpoint()) { if (page === 1) throw new Error("stopped"); break; }   // stopped before anything was read: record nothing, not an empty scan
+      if (await checkpoint()) { if (page === 1) throw new Error("stopped"); partial = true; break; }   // stopped before anything was read: record nothing, not an empty scan
       onStatus(`${id}: listings page ${page}${pages > 1 ? " of " + pages : ""}`);
-      const json = await getJson(`/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`);
+      let json;
+      try { json = await getJson(`/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`); }
+      catch (e) { if (page > 1 && MSC.ctl.stopped) { partial = true; break; } throw e; }
       for (const r of json.rows || []) rows.push(toRow(r));
       pages = Math.min(json.pages || 1, maxPages);
       page++;
     } while (page <= pages);
     // the listings are the item's CURRENT set (the hub stores one scan per read and treats the newest scan as what is for sale now): always sent whole.
-    // Only events (sold rows, history) are sent as 'newer than the hub's newest'.
+    // Only events (sold rows, history) are sent as 'newer than the hub's newest'. A set cut by Stop is marked partial: never sent as a whole scan.
+    rows.partial = partial;
     return rows;
   }
 
@@ -93,12 +96,14 @@
   async function listItems(params, onStatus = () => {}) {
     const out = new Map();
     let classes = null;
-    let page = 1, pages = 1;
+    let page = 1, pages = 1, partial = false;
     do {
-      if (await checkpoint()) break;
+      if (await checkpoint()) { partial = true; break; }
       const q = new URLSearchParams(params);
       q.set("page", String(page)); q.set("size", "100");
-      const json = await getJson(`/api/items?${q}`);
+      let json;
+      try { json = await getJson(`/api/items?${q}`); }
+      catch (e) { if (MSC.ctl.stopped) { partial = true; break; } throw e; }
       classes = classes || json.classes || null;
       for (const r of json.rows || []) out.set(r.id, r);
       pages = Math.min(json.pages || 1, 60);
@@ -107,6 +112,7 @@
     } while (page <= pages);
     const arr = [...out.values()];
     arr.classes = classes;
+    arr.partial = partial;
     // remember where every item sits in the game (category, sub category, class, level) for the hub's item database
     try { const n = await MSC.need("cozy.markets"); const rowsNeeded = arr.filter((r) => !n.skip("places", r.id)); if (rowsNeeded.length) await sendToHub("/api/item-places", { rows: rowsNeeded.map((r) => ({ id: r.id, cat: r.cat ?? null, sub: r.sub ?? null, job: r.job ?? null, lvl: Number.isFinite(r.lvl) ? r.lvl : null })) }); } catch { /* hub off */ }
     return arr;
@@ -144,6 +150,7 @@
     const pmarks = await MSC.marks("cozy.markets", "prices");   // watermarks: average-type fields go only when the hub's newest is an hour old; nothing is dropped
     let pages = 0, rows = 0, skipped = 0, filed = 0, hits = 0, newest = st.newest || 0, error = null, notModified = false;
     let firstStatus = 0, firstEtag = null, firstModified = null, retryAfterS = 0;
+    const etags = {};   // kept only when every page was filed: otherwise a 304 would hide the rows that were lost
     try {
       for (let page = 1; page <= POLL_MAX_PAGES; page++) {
         const url = `/api/items?page=${page}&size=100&sort=last_at&dir=desc`;
@@ -160,7 +167,7 @@
         }
         if (resp.status === 304) { notModified = true; break; }   // nothing changed since the last read of this page
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const etag = resp.headers.get("etag"); if (etag) { st.etags[url] = etag; const k = Object.keys(st.etags); if (k.length > 100) delete st.etags[k[0]]; }
+        const etag = resp.headers.get("etag"); if (etag) etags[url] = etag;
         const json = await resp.json(); pages++;
         const list = Array.isArray(json.rows) ? json.rows.filter((r) => r && Number.isInteger(r.id) && typeof r.name === "string") : [];
         const fresh = list.filter((r) => Number.isFinite(r.last_at) && r.last_at > (st.newest || 0));   // every changed row is filed
@@ -177,9 +184,11 @@
         await pollSleep(POLL_GAP_MS);
       }
       st.newest = newest;
+      Object.assign(st.etags, etags);
+      for (const k of Object.keys(st.etags).slice(0, -100)) delete st.etags[k];
     } catch (e) { error = String(e.message || e); log("warn", `cozy.markets list read stopped: ${error}`); }
     // report this poll to the hub and use the interval it measured for the next one
-    const rep = await srcCall("/api/source-state", "POST", { source: SRC, status: firstStatus || (error ? 0 : 200), etag: firstEtag || undefined, last_modified: firstModified || undefined, changed: rows > 0 || filed > 0, retry_after_s: retryAfterS || undefined });
+    const rep = await srcCall("/api/source-state", "POST", { source: SRC, status: firstStatus || (error ? 0 : 200), etag: (!error && firstEtag) || undefined, last_modified: (!error && firstModified) || undefined, changed: rows > 0 || filed > 0, retry_after_s: retryAfterS || undefined });
     st.intervalMs = rep && Number.isFinite(rep.interval_s) ? rep.interval_s * 1000 : 0;
     if (rep?.next_ok_at && rep.ok_now === false) st.backoffUntil = Math.max(st.backoffUntil || 0, Date.parse(rep.next_ok_at) || 0);
     const out = { ...st, at: Date.now(), running: 0, ok: !error, error, pages, rows, filed, skipped, rateHits: hits, notModified, last: { pages, rows, filed } };

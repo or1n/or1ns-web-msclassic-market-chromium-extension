@@ -46,24 +46,33 @@
   }
   // The row elements: the smallest elements whose text holds SELLING or BUYING and a "ago" time (so a list or the page itself is never taken as one row).
   function feedRows() {
-    const cand = [...document.querySelectorAll("tr, li, [role=row], article, div")].filter((el) => { const t = el.innerText || ""; return t.length < 500 && /\b(SELLING|BUYING)\b/.test(t) && /(ago|just now)/i.test(t); });
-    const leaf = cand.filter((el) => !cand.some((o) => o !== el && el.contains(o)));
+    // textContent first (no layout): only the few elements that can be a shout are measured with innerText
+    const cand = [...document.querySelectorAll("tr, li, [role=row], article, div")].filter((el) => { const raw = el.textContent || ""; if (raw.length > 1000 || !/selling|buying/i.test(raw)) return false; const t = el.innerText || ""; return t.length < 500 && /\b(SELLING|BUYING)\b/.test(t) && /(ago|just now)/i.test(t); });
+    const all = new Set(cand), outer = new Set();
+    for (const el of cand) for (let p = el.parentElement; p && !outer.has(p); p = p.parentElement) if (all.has(p)) outer.add(p);
+    const leaf = cand.filter((el) => !outer.has(el));
     const rows = [];
     for (const el of leaf) { const r = parseRow(el.innerText); if (r) rows.push(r); if (rows.length >= MAX_ROWS) break; }
     return rows;
   }
 
   let last = "", reads = 0, lastFeed = "", feedReads = 0;
+  // nothing is read again until the page changed (or a send failed)
+  let dirty = true, feedDirty = true;
+  if (typeof MutationObserver === "function") new MutationObserver(() => { dirty = feedDirty = true; }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-selected"] });
   const tick = async () => {
+    if (!dirty) return; dirty = false;
     const t = document.body?.innerText || "";
     const i = t.indexOf("7-day median"); if (i < 0) return;
     const part = t.slice(Math.max(0, i - 400), i + 400); if (part === last) return; last = part;
+    const retry = () => { if (last === part) { last = ""; dirty = true; } };
     try {
       const r = await relay("/api/megaphone", { url: location.href, text: part });
       reads++;
       chrome.storage.local.set({ [KEY]: { at: Date.now(), ok: !!r?.ok, reads, url: location.pathname + location.search } });
       log(r?.ok ? "ok" : "warn", r?.ok ? "kerning.gg: megaphone medians saved" : "kerning.gg: the hub did not take the megaphone read");
-    } catch { /* hub off */ }
+      if (!r?.ok) retry();
+    } catch { retry(); /* hub off */ }
   };
   // The hub's newest shout time per world (GET /api/need?marks=1): only shouts at or after it are sent (equal times are kept; the hub drops repeats). No mark for a world: all its rows.
   let wmarks = { at: 0, map: new Map() };
@@ -78,9 +87,10 @@
   }
   const newerShouts = (rows, map) => rows.filter((r) => { const m = map.get(String(r.world)); const t = Date.parse(r.shouted_at); return !(Number.isFinite(m) && Number.isFinite(t)) || t >= m; });
   const feedTick = async () => {
-    if (document.hidden) return;
+    if (document.hidden || !feedDirty) return; feedDirty = false;
     const rows = feedRows(); if (!rows.length) return;
     const sig = rows.length + ":" + rows.map((r) => r.price + r.shouted_at).join("|"); if (sig === lastFeed) return; lastFeed = sig;
+    const retry = () => { if (lastFeed === sig) { lastFeed = ""; feedDirty = true; } };
     try {
       const send = newerShouts(rows, await worldMarks());
       if (!send.length) return;
@@ -88,7 +98,8 @@
       feedReads++;
       chrome.storage.local.set({ [FEED_KEY]: { at: Date.now(), ok: !!r?.ok, reads: feedReads, rows: rows.length, added: r?.json?.added ?? null, url: location.pathname + location.search } });
       log(r?.ok ? "ok" : "warn", r?.ok ? `kerning.gg: ${rows.length} megaphone shouts read, ${r.json?.added ?? 0} new` : "kerning.gg: the hub did not take the megaphone feed");
-    } catch { /* hub off */ }
+      if (!r?.ok) retry();
+    } catch { retry(); /* hub off */ }
   };
   setInterval(() => { if (!document.hidden) tick(); }, 5000);   // was 3 s, and also ran in hidden tabs
   setInterval(feedTick, 8000);                                  // was 5 s (it already skipped hidden tabs); it posts only when the rows changed

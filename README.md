@@ -12,7 +12,7 @@
 
 - Reads prices, listings and sales on the sites you visit.
 - Quick scan, lists and hunting from a side dock.
-- Sends only declared fields to the hub on your PC.
+- Sends declared fields to the hub on your PC (two page readers send page HTML, see Security).
 
 Screenshots use public pages; personal data is covered; dark theme.
 
@@ -24,7 +24,7 @@ Screenshots use public pages; personal data is covered; dark theme.
 | **Lists** | Items you track: add by ID, URL, name or page, filter, tick and scan. |
 | **Hunt** | Find listings with the stats you want, by class, kind, type, level and name. |
 | **Dock: progress, results and log** | One dock with percent, items and time left; errors are kept and show in the log, with a Retry button, and a version line with a Refresh button that compares the extension with the hub. |
-| **Reading the sites** | Reads only the fields the hub needs and never saves whole pages. Works on cozy.markets, meso.watch, meowdb, kerning.gg, g2g, ClassicRank and nexon.com, each with its own panel. |
+| **Reading the sites** | Reads only the fields the hub needs; no page is stored. Works on cozy.markets, meso.watch, meowdb, kerning.gg, g2g, ClassicRank and nexon.com, each with its own panel. |
 | **Item charts** | When a cozy.markets item page holds a chart, the extension reads the chart library's own data (Chart.js, Highcharts, ECharts, ApexCharts, Plotly; SVG lines only as a last resort) in the page on its secret channel and sends the series to the hub. |
 | **UI scale** | One slider from 50 to 300 percent that applies to every surface. |
 | **Icons and updates** | The toolbar button fetches missing item icons; the extension reloads when its files change. |
@@ -71,7 +71,7 @@ Screenshots use public pages; personal data is covered; dark theme.
 | --- | --- |
 | **Extension** | Manifest V3, content script per site plus one service worker; Shadow DOM panel; no libraries |
 | **Back end** | Posts to the MSClassic hub on port 8770 through an allow-listed relay |
-| **Data** | Only declared fields are sent; whole pages are never saved. Market data is always read again |
+| **Data** | Declared fields are sent (meowdb item cards and the ClassicRank page go as HTML, parsed by the hub, not stored). Market data is always read again |
 | **Speed** | Reads the page's own JSON where possible; static data already held is skipped; timers pause in hidden tabs |
 | **Safety** | `storage` and `alarms` permissions and the listed hosts only; 1.2 s between requests, `Retry-After` respected; device token on hub calls |
 | **Quality** | File and load-order checks run with every release |
@@ -82,10 +82,10 @@ Screenshots use public pages; personal data is covered; dark theme.
 
 - **Platform**: Manifest V3, plain JavaScript content scripts and one service worker (`background.js`). No build step, no libraries.
 - **Per-site panels**: `core.js` holds `SITE_LAYOUT`, so each site shows only its own panel and readers.
-- **Direct readers over page scraping**: the page's own JSON, feed rows or a public API are read (rate-limited: 1.2 s apart, ETag, `Retry-After` backoff) instead of page text. Each reader posts only declared fields to its own hub route; whole pages are never saved.
+- **Direct readers over page scraping**: the page's own JSON, feed rows or a public API are read (rate-limited: 1.2 s apart, ETag, `Retry-After` backoff) instead of page text. Each reader posts to its own hub route; no page is stored.
 - **Static data is skipped, market data never**: `need.js` asks the hub what it already holds, and per-item watermarks send only rows newer than the hub's newest.
 - **Cheap background work**: one worker relays hub calls through an allow list, icons sync rarely in bulk, timers pause in hidden tabs.
-- **Security**: permissions `storage` and `alarms` plus the listed hosts only; hub calls carry a device token; no page text is saved or sent.
+- **Security**: permissions `storage` and `alarms` plus the listed hosts only; hub calls carry a device token and pass a fixed route list; no page is stored.
 - **Tests**: file and load-order checks run from the hub via `node scripts/check.mjs`.
 
 </details>
@@ -98,7 +98,9 @@ Screenshots use public pages; personal data is covered; dark theme.
 
 ## Security
 
-No personal data is read or kept in the repository.
+No personal data is kept in the repository. Two readers send page HTML to the hub on your PC: the meowdb item card (the page as you see it, signed in) and the ClassicRank fashion page. The hub parses it and does not store it.
+
+Data handed over by the in-page reader is untrusted: a page script that runs first can learn the channel name, so every field is shape-checked.
 
 Report a problem privately through this repository's GitHub security advisories.
 

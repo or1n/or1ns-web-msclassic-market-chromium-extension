@@ -6,8 +6,7 @@
 //  - "Add items on this page" reads every item link on the list page you are viewing.
 //  - Scan (24 h only) reads the listings API and each item page, one request at a time, 100 ms apart.
 //    Results go to the local hub; if the hub is off, a file is downloaded instead.
-//  - Learning: records which network calls the page makes and which clicks you make (no bodies, no cookies),
-//    and "Capture page" saves the page HTML, scripts, styles and that log to the hub for later reading.
+//  - The meowdb item card and the ClassicRank fashion page are sent to the hub on this PC as page HTML; the hub parses it and does not store it.
 // Shop names and usernames are NOT exported.
 (() => {
   // On the local apps (127.0.0.1 / localhost) the extension only marks the page, so an app can tell it is installed.
@@ -23,6 +22,7 @@
   const MSC = (globalThis.MSC = {});
   // G-6: data from the page-side reader (inject.js, MAIN world) arrives on a DOM event named after a per-page-load secret, never on window.postMessage,
   // which any script of the site can call. Each message is checked again here: a JSON object, kind "data" with an https URL on this very site.
+  // The channel is still UNTRUSTED: page scripts that run before inject.js can wrap dispatchEvent and learn the name, so every field is shape-checked.
   MSC.pageChannel = (() => {
     const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
     /** @type {Set<(e: any) => any>} */
@@ -179,6 +179,87 @@
     onChange(f) { ctlListeners.add(f); },
   };
 
+  // Pure rules the other parts share (tested in tests/audit-fixes.test.mjs): no DOM, no storage, no network.
+  const CAT_FIELDS = ["name", "category", "favorite", "last_scanned", "lowest", "listings", "usual", "crate"];
+  const SCAN_FIELDS = ["last_scanned", "lowest", "listings"];
+  const catSnap = (row) => Object.fromEntries(CAT_FIELDS.map((f) => [f, row[f] ?? null]));
+  /** Fields of a row that differ from its snapshot; a row without a snapshot is new: every field. */
+  const catChanged = (snap, row) => (snap ? CAT_FIELDS.filter((f) => (row[f] ?? null) !== snap[f]) : [...CAT_FIELDS]);
+  const logic = {
+    CAT_FIELDS,
+    catSnap,
+    catChanged,
+    /** What goes to /api/catalog: only the rows with pending fields, and only those fields (the scan numbers travel together). */
+    catPayload(rows, pending, source) {
+      const out = [];
+      for (const row of rows) {
+        const want = new Set(pending[row.id] || []); if (!want.size) continue;
+        const scan = SCAN_FIELDS.some((f) => want.has(f));
+        if (scan) for (const f of SCAN_FIELDS) want.add(f);
+        const item = { id: row.id };
+        for (const f of CAT_FIELDS) if (want.has(f)) item[f] = row[f] ?? null;
+        if (scan || want.size === CAT_FIELDS.length) item.source = source;
+        out.push(item);
+      }
+      return out;
+    },
+    /** Takes what another tab saved into this tab's rows (in place), except the fields this tab changed; drops removed ids. */
+    catSync(rows, stored, base, removed) {
+      const out = rows.filter((r) => !removed.has(r.id)), byId = new Map(out.map((r) => [r.id, r]));
+      for (const s of Array.isArray(stored) ? stored : []) {
+        if (!s || removed.has(s.id)) continue;
+        const mine = byId.get(s.id);
+        if (!mine) { const copy = { ...s }; out.push(copy); byId.set(s.id, copy); continue; }
+        const keep = new Set(catChanged(base.get(s.id), mine));
+        for (const f of [...CAT_FIELDS, "game_id"]) if (!keep.has(f) && s[f] !== undefined) mine[f] = s[f];
+      }
+      return out;
+    },
+    /** The hub's row into a local one, except the fields in keep (local changes the hub has not taken yet). */
+    catFromHub(row, hub, keep) {
+      const take = (f, v) => { if (!keep.has(f)) row[f] = v; };
+      if (hub.name && !/^(item \d+|meowdb|cozy market.*)$/i.test(hub.name)) take("name", hub.name);
+      if (hub.category && hub.category !== "Other") take("category", hub.category);
+      if (hub.favorite != null) take("favorite", !!hub.favorite);
+      if (hub.last_scanned && !(Date.parse(row.last_scanned) >= Date.parse(hub.last_scanned)) && !SCAN_FIELDS.some((f) => keep.has(f))) for (const f of SCAN_FIELDS) row[f] = hub[f] ?? null;
+      row.game_id = row.game_id ?? hub.game_id ?? null;
+      return row;
+    },
+    /** A listing value against a rule of the Hunt form; op defaults to "at least". */
+    statOk(value, op, min) {
+      if (!Number.isFinite(value)) return false;
+      const n = Number(min) || 0;
+      return op === "<=" ? value <= n : op === "=" ? value === n : op === ">" ? value > n : op === "<" ? value < n : value >= n;
+    },
+    /** Splits a list so that the summed size of each part stays under max (one oversized entry travels alone). */
+    chunkBySize(list, max, sizeOf = (x) => JSON.stringify(x).length) {
+      const out = []; let part = [], size = 0;
+      for (const x of list) {
+        const n = sizeOf(x) + 1;
+        if (part.length && size + n > max) { out.push(part); part = []; size = 0; }
+        part.push(x); size += n;
+      }
+      if (part.length) out.push(part);
+      return out;
+    },
+    /** List rows grouped by their own category, sub category and job (never by the first list asked for). */
+    listGroups(rows) {
+      const groups = new Map();
+      for (const r of rows) {
+        const g = { category: r.cat ?? null, sub: r.sub ?? null, job: r.job ?? null }, k = JSON.stringify(g);
+        if (!groups.has(k)) groups.set(k, { ...g, rows: [] });
+        groups.get(k).rows.push(r);
+      }
+      return [...groups.values()];
+    },
+    /** The next chart item to open: one that was already opened max times without arriving is skipped. */
+    nextChart(ids, i, tries, max = 2) {
+      while (i < ids.length && (tries[ids[i]] || 0) >= max) i++;
+      if (i < ids.length) tries[ids[i]] = (tries[ids[i]] || 0) + 1;
+      return i;
+    },
+  };
+
   // ONE table: what each website gets in the panel and the console. Decided from location.hostname; to support a new site add a row.
   //  tabs     [id, label] of the panel panes shown there (panes live in panel.js); "site" is the reader-status pane (kind decides its content)
   //  tools    footer buttons that make sense there (alerts, gaps, card, places)
@@ -191,6 +272,7 @@
     { id: "meso", host: /(^|\.)meso\.watch$/, label: "meso.watch", gathers: "prices, sold lists and price history", use: "Price table and sold lists: whatever list you open is saved to the hub as you browse.",
       readers: [{ key: "msc.mesolist.v1", label: "World list reader", sum: (s) => `${s.world}: ${s.filed} of ${s.rows} items filed${s.unmatched ? ", " + s.unmatched + " not matched" : ""}` }],
       tabs: [["prices", "Prices"]], tools: ["alerts", "gaps"], logRe: /./, logOnly: false, hasPanel: true },
+    { id: "cdn", host: /(^|\.)cdn\.meowdb\.com$/, label: "cdn.meowdb.com", gathers: "item icons", use: "Item pictures only.", tabs: [], tools: [], logRe: /./, logOnly: false, hasPanel: false },
     { id: "meowdb", host: /(^|\.)meowdb\.com$/, label: "meowdb.com", gathers: "item cards, drop rates and long market history", use: "The game database: item cards, drop rates, and the full market history of crate items.",
       tabs: [["meow", "Item and crates"]], tools: ["card", "gaps"], logRe: /./, logOnly: false, hasPanel: true },
     { id: "nexon", host: /(^|\.)nexon\.com$/, label: "nexon.com/maplestory", gathers: "Classic World news, crate rates and dyeable lists", use: "Official news: cash shop updates, crate drop rates and dyeable lists, read from the site's public post feed.",
@@ -202,7 +284,6 @@
       tabs: [["site", "Megaphone"]], tools: [], logRe: /kerning|megaphone/i, logOnly: true, hasPanel: true, kind: "kerning" },
     { id: "classicrank", host: /(^|\.)classicrank\.com$/, label: "classicrank.com", gathers: "how many characters wear each cash item", use: "Worn amounts per Cash Shop item (a worn item can never be traded again), read from the fashion page.",
       tabs: [["site", "Worn amounts"]], tools: [], logRe: /classicrank|worn/i, logOnly: true, hasPanel: true, kind: "classicrank" },
-    { id: "cdn", host: /(^|\.)cdn\.meowdb\.com$/, label: "cdn.meowdb.com", gathers: "item icons", use: "Item pictures only.", tabs: [], tools: [], logRe: /./, logOnly: false, hasPanel: false },
   ];
   const siteLayout = SITE_LAYOUT.find((s) => s.host.test(location.hostname)) || { id: "other", label: location.hostname, gathers: "nothing", use: "", tabs: [], tools: [], logRe: /./, logOnly: false, hasPanel: false };
 
@@ -231,5 +312,6 @@
     newItem: { get: () => newItem, enumerable: true },
     genderOfId: { get: () => genderOfId, enumerable: true },
     ctl: { get: () => ctl, enumerable: true },
+    logic: { get: () => logic, enumerable: true },
   });
 })();

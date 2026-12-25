@@ -1,16 +1,16 @@
-// Runs in the page itself (MAIN world). Records WHICH network calls the site makes (method, path, status, time).
-// It never records request or response bodies, cookies or headers.
+// Runs in the page itself (MAIN world). Hands the extension the chart data it asks for and, on meso.watch and meowdb, the JSON the page loads itself.
+// Nothing else is watched or recorded; no cookies or headers are read.
 (() => {
   if (window.__mscNet) return;
-  // G-6: the extension starts this file with a one-time secret on its own script tag. Everything goes out on a DOM event whose NAME holds that secret,
-  // so a page script that does not know it can neither read the traffic nor forge data (a window.postMessage from the page is ignored by the extension).
+  // G-6: the extension starts this file with a one-time secret on its own script tag. Everything goes out on a DOM event whose NAME holds that secret
+  // (a window.postMessage from the page is ignored). This is not a trust boundary: this file loads late, so a page script that ran first can wrap
+  // dispatchEvent and learn the name. The extension treats all data from here as untrusted.
   const me = document.currentScript, NONCE = me && me.dataset ? me.dataset.mscNonce : "";
   if (me && me.removeAttribute) me.removeAttribute("data-msc-nonce");
   if (!NONCE) return;
   window.__mscNet = true;
   const emit = (msg) => { try { document.dispatchEvent(new CustomEvent("msc-" + NONCE, { detail: JSON.stringify(msg) })); } catch { /* too large or blocked */ } };
   const abs = (u) => { try { return new URL(String(u), location.href).href; } catch { return String(u); } };
-  const post = (rec) => emit({ kind: "net", rec: { ...rec, at: Date.now(), page: location.pathname + location.search } });
 
   // Chart reader (cozy.markets item pages): when the extension asks (a DOM event named with the same secret), the data object of every chart library on the page is read
   // (Chart.js, Highcharts, ECharts, ApexCharts, Plotly; SVG paths only when no library chart is found) and handed back as { charts: [{ lib, title, series: [{ name, points }] }] }.
@@ -98,33 +98,26 @@
   const MEOW = /(^|\.)meowdb\.com$/.test(location.hostname), MEOW_API = /[/]msclassic[/]api[/](item-price-history|item-market-summary)/;
   const share = (url, text) => { if (!(MESO || (MEOW && MEOW_API.test(url))) || !text || text.length > 12e6) return; try { emit({ kind: "data", url, json: JSON.parse(text) }); } catch { /* not JSON */ } };
 
+  if (!MESO && !MEOW) return;   // nothing is shared on other sites: their requests stay untouched
   const realFetch = window.fetch;
-  window.fetch = function (input, init) {
+  window.fetch = function (input) {
     const url = abs(typeof input === "string" ? input : input && input.url);
-    const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
-    const t0 = performance.now();
     return realFetch.apply(this, arguments).then((resp) => {
-      post({ type: "fetch", method, url, status: resp.status, ms: Math.round(performance.now() - t0) });
-      if ((MESO || (MEOW && MEOW_API.test(url))) && resp.ok) { try { resp.clone().text().then((t) => share(url, t)).catch(() => {}); } catch { /* ignore */ } }
+      if ((MESO || MEOW_API.test(url)) && resp.ok) { try { resp.clone().text().then((t) => share(url, t)).catch(() => {}); } catch { /* ignore */ } }
       return resp;
-    }, (err) => {
-      post({ type: "fetch", method, url, error: String(err && err.message || err) });
-      throw err;
     });
   };
 
+  if (!MESO) return;
   const open = XMLHttpRequest.prototype.open;
   const send = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (method, url) {
-    this.__msc = { method: String(method).toUpperCase(), url: abs(url) };
+    this.__mscUrl = abs(url);
     return open.apply(this, arguments);
   };
   XMLHttpRequest.prototype.send = function () {
-    const info = this.__msc || {};
-    const t0 = performance.now();
     this.addEventListener("loadend", () => {
-      post({ type: "xhr", method: info.method, url: info.url, status: this.status, ms: Math.round(performance.now() - t0) });
-      if (MESO && this.status === 200 && (this.responseType === "" || this.responseType === "text")) share(info.url, this.responseText);
+      if (this.status === 200 && (this.responseType === "" || this.responseType === "text")) share(this.__mscUrl, this.responseText);
     });
     return send.apply(this, arguments);
   };

@@ -6,6 +6,35 @@
     DELAY_MS, banner, clean, ctl, guessCategory, hideBanner, hubCall, itemIdOf,
     log, sendToHub, sleep,
   } = MSC;
+  // A wait that Stop ends: only a Stop pressed after `was` was taken (a stale flag from an earlier run never cuts a wait short).
+  async function nap(ms, was = ctl.stopped) {
+    const end = Date.now() + ms;
+    for (;;) {
+      if (ctl.stopped && !was) throw new Error("stopped");
+      const left = end - Date.now(); if (left <= 0) return;
+      await sleep(Math.min(250, left));
+    }
+  }
+  // While a scan or job runs, the worker is told (every 30 s) so it does not reload the extension under it.
+  function holdReload() {
+    const say = (on) => { try { chrome.runtime.sendMessage({ type: "msc-busy", on })?.catch?.(() => {}); } catch { /* extension reloading */ } };
+    say(true); const t = setInterval(() => say(true), 30000);
+    return () => { clearInterval(t); say(false); };
+  }
+  // The site's own icon of an item, to the hub (siteFetch waits for its turn itself).
+  async function uploadIcon(id) {
+    const r = await siteFetch(`/api/icons/${id}.png`, { credentials: "same-origin" });
+    if (!r.ok) return;
+    const blob = await r.blob();
+    const data = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
+    await sendToHub(`/api/icons/${id}`, { data_base64: data, source_url: `https://cozy.markets/api/icons/${id}.png` });
+  }
+  // A scan goes to the hub in parts below the relay's 8 MB cap.
+  async function sendIngest(payload) {
+    const saved = [];
+    for (const items of MSC.logic.chunkBySize(payload.items, 4e6)) saved.push(...((await sendToHub("/api/ingest", { ...payload, items }))?.saved || []));
+    return { saved };
+  }
   // ---- item page: name, category and facts (works on the live page and on a fetched copy) ----
   // The site logo is also an h1 on the live page, so the name comes from the title first.
   function readItemPage(doc, id) {
@@ -63,6 +92,7 @@
   }
   async function fetchItemPage(id) {
     let resp, backoff = 5000;
+    const was = ctl.stopped;
     for (let attempt = 1; attempt <= 8; attempt++) {
       await gate();
       try { resp = await tfetch(`/items/${id}`, { credentials: "same-origin" }); }
@@ -71,7 +101,7 @@
       const ra = Number(resp.headers.get("retry-after")), wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.max(backoff, 300000);
       paceEvent("limit", resp.status, `/items/${id}`, wait, resp._msc); noticeRate(wait, `/items/${id}`);
       log("warn", `item page ${id}: site said slow down (${resp.status}), waiting ${Math.round(wait / 1000)} s (attempt ${attempt} of 8)`);
-      backoff = Math.min(backoff * 2, 120000); await rateWait(wait + Math.random() * 1000, Number.isFinite(ra) && ra > 0 ? `the site said to wait ${ra} s (Retry-After)` : `HTTP ${resp.status}, no wait time given, so our rule waits ${Math.round(wait / 60000)} min`);
+      backoff = Math.min(backoff * 2, 120000); await rateWait(wait + Math.random() * 1000, Number.isFinite(ra) && ra > 0 ? `the site said to wait ${ra} s (Retry-After)` : `HTTP ${resp.status}, no wait time given, so our rule waits ${Math.round(wait / 60000)} min`, was);
     }
     if (!resp.ok) throw new Error(`item page ${id}: HTTP ${resp.status}`);
     return readItemPage(new DOMParser().parseFromString(await resp.text(), "text/html"), id);
@@ -129,7 +159,7 @@
   const rateLimit = { hits: 0, lastAt: null, waitedMs: 0 };
   // A rate-limit wait you can watch: a live countdown in the panel (every second) and in the app that asked (every 10 s), with why it waits that long.
   let JOB_SAY = null;   /* set while a job runs: sends a line to the app's progress */
-  async function rateWait(ms, why) {
+  async function rateWait(ms, why, was = ctl.stopped) {
     if (ms >= 60000) try { chrome.runtime.sendMessage({ type: "msc-ban", host: location.hostname, until: Date.now() + ms }); } catch { /* extension reloading */ }   /* every tab holds too */
     const end = Date.now() + ms, at = new Date(end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     let lastPost = 0;
@@ -138,7 +168,7 @@
       const t = `Rate limited by ${location.hostname}: ${why}. Trying again in ${mm}:${ss} (at ${at}).`;
       try { banner(`MSClassic: ${t}`, { kind: "warn" }); } catch { /* panel not ready */ }
       if (JOB_SAY && Date.now() - lastPost > 10000) { lastPost = Date.now(); try { JOB_SAY(t); } catch { /* hub off */ } }
-      await sleep(Math.min(1000, end - Date.now()));
+      await nap(Math.min(1000, end - Date.now()), was);
     }
   }
   const noticeRate = (waitMs, url) => { rateLimit.hits++; rateLimit.lastAt = new Date().toISOString(); rateLimit.waitedMs += waitMs; try { /* the live countdown (rateWait) shows the wait */ } catch { /* banner not ready */ } try { sendToHub("/api/rate-limits", { host: location.hostname, path: String(url).split("?")[0], wait_ms: waitMs, at: rateLimit.lastAt }); } catch { /* hub off */ } };          // grows after a 429 (too many requests), shrinks again while all is well
@@ -148,7 +178,7 @@
     if (jobBanner) return;
     try { banner(ctl.paused ? "MSClassic: paused" : `MSClassic: reading ${location.hostname}: ${(() => { const v = requestsView(); return `${v.sent} request${v.sent === 1 ? "" : "s"} in flight${v.queued ? `, ${v.queued} waiting` : ""}, ${v.perMin} in the last minute`; })()}`, { actions: [{ label: ctl.paused ? "Resume" : "Pause", run: () => { ctl.paused = !ctl.paused; touchBar(); } }, { label: "Stop and keep what was read", run: () => { ctl.stopped = true; ctl.paused = false; hideBanner(); } }] }); } catch { /* banner not ready */ }
     clearTimeout(barTimer);
-    barTimer = setTimeout(() => { if (!ctl.paused) { try { hideBanner(); } catch { /* ignore */ } ctl.stopped = false; } }, 4000);
+    barTimer = setTimeout(() => { if (!ctl.paused) { try { hideBanner(); } catch { /* ignore */ } } }, 4000);
   }
   // The pace (gap between requests) is learned in the hub (lib/pace.mjs, /api/pace): every answer is reported, the hub sends back
   // the new gap. Without the hub the old fixed gap with a small back-off is used.
@@ -184,6 +214,7 @@
     try { return await gateInner(); } finally { INFLIGHT.delete(qid); }
   }
   async function gateInner() {
+    const was = ctl.stopped;
     touchBar();
     await loadPace();
     // the slot comes from the extension's one clock per site (background.js), shared by every tab; this tab's own clock only if that is unreachable
@@ -192,11 +223,12 @@
     if (!Number.isFinite(wait)) { const now = Date.now(); wait = Math.max(0, nextSlot - now); nextSlot = Math.max(now, nextSlot) + PACE.delay; }
     // say what the wait is: a block (until it ends), or this page's own requests lined up behind each other (a job runs several at once, each takes the next turn on the site's one clock). Never "another tab" without knowing, and at most once in 30 s.
     if (wait > 1500 && Date.now() - lastGateLog > 30000 && (banned || wait > 3 * PACE.delay + 1500)) { lastGateLog = Date.now(); log("info", banned ? `waiting ${Math.round(wait / 1000)} s: the site blocked us, the wait ends with the block` : `waiting ${Math.round(wait / 1000)} s: this page has ${Math.max(1, Math.round(wait / PACE.delay))} requests queued on the site's one clock (gap ${PACE.delay} ms)`); }
-    if (wait) await sleep(wait);
+    if (wait) await nap(wait, was);
   }
   // A polite GET: honours Retry-After on 429/503, backs off exponentially, and slows every later request down a little.
   async function getJson(url, tries = 6) {
     let backoff = 2000;
+    const was = ctl.stopped;
     for (let attempt = 1; ; attempt++) {
       await gate();
       const t0 = performance.now();
@@ -209,7 +241,7 @@
         /* "Failed to fetch" on a site that answers pages is Cloudflare's block (error 1015, no CORS headers): a slow-down, and
            retrying every few seconds only makes the ban longer; wait for it to lift (5 min, then 10, 20, up to 40) */
         const w = Math.min(300000 * 2 ** (attempt - 1), 2400000); paceEvent("limit", "blocked", url, w);
-        if (attempt < tries) { noticeRate(w, url); log("warn", `blocked by ${location.hostname} (rate limit): waiting ${Math.round(w / 60000)} min before trying again`); await rateWait(w, `blocked, the site gives no wait time, so our rule waits ${Math.round(w / 60000)} min (5, then 10, 20, 40)`); continue; }
+        if (attempt < tries) { noticeRate(w, url); log("warn", `blocked by ${location.hostname} (rate limit): waiting ${Math.round(w / 60000)} min before trying again`); await rateWait(w, `blocked, the site gives no wait time, so our rule waits ${Math.round(w / 60000)} min (5, then 10, 20, 40)`, was); continue; }
         throw new Error(`${location.hostname} did not answer (network error or blocked). Open ${location.origin} in this tab and check it loads, then try again.`);
       }
       // what the site said: status, time, size and the headers that tell about limits, caching and bot checks
@@ -233,7 +265,7 @@
         noticeRate(wait, url);
         log("warn", `site said slow down (${resp.status}): waiting ${Math.round(wait / 1000)} s, attempt ${attempt} of ${tries}`);
         backoff = Math.min(backoff * 2, 60000);
-        await rateWait(wait + Math.random() * 500, given ? `the site said to wait ${ra} s (Retry-After)` : resp.status === 403 ? `HTTP 403 (a block), no wait time given, so our rule waits ${Math.round(wait / 60000)} min (5, then 10, 20, 40)` : `HTTP ${resp.status}, no wait time given, so our rule waits ${Math.round(wait / 1000)} s (doubling each time)`);
+        await rateWait(wait + Math.random() * 500, given ? `the site said to wait ${ra} s (Retry-After)` : resp.status === 403 ? `HTTP 403 (a block), no wait time given, so our rule waits ${Math.round(wait / 60000)} min (5, then 10, 20, 40)` : `HTTP ${resp.status}, no wait time given, so our rule waits ${Math.round(wait / 1000)} s (doubling each time)`, was);
         continue;
       }
       throw new Error(`${url.split("?")[0]}: HTTP ${resp.status}`);
@@ -268,6 +300,10 @@
     jobBanner: { get: () => jobBanner, set: (v) => { jobBanner = v; }, enumerable: true },
     PACE: { get: () => PACE, set: (v) => { PACE = v; }, enumerable: true },
     siteFetch: { get: () => siteFetch, enumerable: true },
+    nap: { get: () => nap, enumerable: true },
+    holdReload: { get: () => holdReload, enumerable: true },
+    uploadIcon: { get: () => uploadIcon, enumerable: true },
+    sendIngest: { get: () => sendIngest, enumerable: true },
     gate: { get: () => gate, enumerable: true },
     getJson: { get: () => getJson, enumerable: true },
     pool: { get: () => pool, enumerable: true },

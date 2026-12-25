@@ -8,7 +8,9 @@
   } = MSC;
   async function initPanel() {
     const cachedCatalog = await getKey(CATALOG_KEY, null);
+    // the list itself lives here; loading, saving and removing are in panel-store.js
     let catalog = cachedCatalog || SEED.map(newItem);
+    const { loadItemsPage, flushSave, save, forget, unforget } = await MSC.panelParts.store({ get catalog() { return catalog; }, set catalog(v) { catalog = v; } });
     await MSC.uiScale.load(null);   // the one shared scale (stored once); the old per-panel value is only the seed below
     const perfT0 = performance.now();
     const prefs = await getKey(PREFS_KEY, { theme: "auto", scale: 1, sort: "name", filter: "All", favsOnly: false });
@@ -17,23 +19,11 @@
     const selected = new Set();
     // The hub is the shared database: pull items it already knows, so the list is the same everywhere.
     let hubOn = false;
-    const FIELDS = "name,category,favorite,last_scanned,lowest,listings,game_id", byId = new Map(catalog.map((c) => [c.id, c]));
     let restCursor = "";
-    // One page of the hub's items (2000 rows, by its cursor), merged by id (a Map, not a search per row). Returns the cursor of the next page, or "".
-    const loadItemsPage = async (cursor) => {
-      const r = await getHub("/api/items?limit=2000&fields=" + FIELDS + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
-      for (const h of r.items) {
-        const have = byId.get(h.id);
-        if (have) have.game_id = have.game_id ?? h.game_id ?? null;
-        else { const n = newItem({ id: h.id, name: h.name, category: h.category, favorite: !!h.favorite, last_scanned: h.last_scanned, lowest: h.lowest, listings: h.listings, game_id: h.game_id }); catalog.push(n); byId.set(h.id, n); }
-      }
-      return r.next_cursor || "";
-    };
     const hubFirst = async () => { try {
       restCursor = await loadItemsPage("");   // only the first page is waited for: the panel draws with it, the rest follows in the background
       hubOn = true;
       try { const g = (await getHub("/api/prefs?keys=gender")).prefs?.gender?.value; if (g === "male" || g === "female" || g === "any") prefs.gender = g; } catch { /* hub older than this setting */ }
-      if (!restCursor) await setKey(CATALOG_KEY, catalog);
     } catch { /* hub off: the local list is used */ } };
     // rows saved last time are drawn at once; the hub is asked in the background (only an empty list waits for it)
     const hubFirstP = cachedCatalog ? hubFirst() : null; if (!cachedCatalog) await hubFirst();
@@ -155,23 +145,6 @@
         } catch (err) { status(`Could not save (${err.message}). Start the hub first.`, "bad"); }
       });
     }
-    // the whole-catalog save is debounced (600 ms) and sent only when something really changed; feedback shows while it runs
-    const catSig = () => catalog.map((x) => [x.id, x.name, x.category, x.favorite ? 1 : 0, x.last_scanned, x.lowest, x.listings, x.usual ?? "", x.crate ?? ""].join("|")).join("\n");
-    let savedSig = catSig(), saveT = 0;
-    const flushSave = async () => {
-      clearTimeout(saveT); saveT = 0;
-      const sig = catSig(); if (sig === savedSig) return;
-      const n = catalog.length, job = {}; savedSig = sig;
-      MSC.ui.progress(job, { done: 0, total: 0, label: MSC.ui.pure.backendLabel({ action: "Saving", count: n, noun: "items on this PC and to the hub" }) });
-      let hubOk = true;
-      try {
-        await setKey(CATALOG_KEY, catalog);
-        try { await sendToHub("/api/catalog", { items: catalog.map((x) => ({ id: x.id, name: x.name, category: x.category, favorite: x.favorite, last_scanned: x.last_scanned, lowest: x.lowest, listings: x.listings, usual: x.usual ?? null, crate: x.crate ?? null, source: location.hostname })) }); } catch { hubOk = false; /* hub off: kept locally */ }
-      } finally { MSC.ui.forget(job); }
-      MSC.ui.toast(hubOk ? `Saved ${n.toLocaleString("en-US")} items` : `Saved ${n.toLocaleString("en-US")} items on this PC (hub not reachable)`, { kind: hubOk ? "ok" : "bad", ms: 1800 });
-    };
-    const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { flushSave().catch(() => {}); }, 600); return Promise.resolve(); };
-    addEventListener("pagehide", () => { if (saveT) flushSave(); });
     let prefT = 0;
     const savePrefs = (quiet) => { clearTimeout(prefT); prefT = setTimeout(async () => { await setKey(PREFS_KEY, prefs); if (!quiet) MSC.ui.flash($("#topbar")); }, 300); };
     // Theme cycles: match browser → dark → light.
@@ -319,8 +292,9 @@
       else if (del) {
         const id = Number(del.dataset.del);
         const gone = catalog.find((x) => x.id === id); catalog = catalog.filter((x) => x.id !== id); selected.delete(id);
+        forget(id);
         await save(); render(); status("Removed from the list.");
-        MSC.ui.toast(`Removed ${gone?.name || id} from the list`, { undo: async () => { if (gone && !catalog.some((x) => x.id === id)) { catalog.push(gone); await save(); render(); status(`${gone.name} is back in the list.`, "ok"); } } });
+        MSC.ui.toast(`Removed ${gone?.name || id} from the list`, { undo: async () => { if (gone && !catalog.some((x) => x.id === id)) { unforget(id); catalog.push(gone); await save(); render(); status(`${gone.name} is back in the list.`, "ok"); } } });
       }
     });
     $("#list").addEventListener("change", (e) => {
@@ -378,7 +352,7 @@
           restCursor = await loadItemsPage(restCursor);
           await new Promise((r) => setTimeout(r, 0));   // let the page draw and answer clicks between pages
         }
-        if (n > 1 || hubFirstP) { feed(P.backendLabel({ action: "Saving", count: catalog.length, noun: "items on this PC" }), 0, 0); await setKey(CATALOG_KEY, catalog); }
+        if (n > 1 || hubFirstP) { feed(P.backendLabel({ action: "Saving", count: catalog.length, noun: "items on this PC" }), 0, 0); await flushSave(true); }
         MSC.ui.forget?.(job); $("#prog").classList.add("hidden"); $("#status").textContent = hubOn ? `${catalog.length.toLocaleString("en-US")} items loaded from the hub.` : "Hub not running: the saved list on this PC is used."; try { MSC.hideBanner?.(); } catch { /* ignore */ }
       } catch { MSC.ui.forget?.(job); $("#prog").classList.add("hidden"); /* hub went away: what arrived is kept for this visit */ }
       render();
