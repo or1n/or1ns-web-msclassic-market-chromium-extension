@@ -15,11 +15,12 @@
   });
   // The whole price history (days=all: every day since launch, available while you are signed in to meowdb) of the item page you have open, for the world your account is on.
   // Only Windia is kept: when the account is on another world nothing is sent. The page's own buttons (1d..ALL) are not touched.
-  let worldText = null;
+  let worldText = null, worldAsk = null;   // one request for the account's world, however many items wait for it
+  const world0 = () => (worldAsk ||= siteFetch("/msclassic/api/me/market-world", { credentials: "include" }).then(async (wr) => (worldText = wr.ok ? await wr.text() : "")).finally(() => { worldAsk = null; }));
   async function fullHistory(givenId, quiet) {
     const id = givenId || (location.pathname.match(/\/item-db\/(\d+)/) || [])[1]; if (!id) return null;
     try {
-      if (worldText === null) { const wr = await siteFetch("/msclassic/api/me/market-world", { credentials: "include" }); worldText = wr.ok ? await wr.text() : ""; }
+      if (worldText === null) await world0();
       const wt = worldText;
       if (/zenith/i.test(wt) && !/windia/i.test(wt)) { if (!quiet) statusBar.log("Account is on Zenith: price history skipped (Windia only)"); return null; }
       const world = /windia/i.test(wt) ? "Windia" : null;
@@ -35,7 +36,7 @@
       if (res && res.skipped) fullHistory.lastError = res.skipped;
       else if (res && !res.item_found) fullHistory.lastError = `item ${id} is not in the hub list`;
       return res;
-    } catch (err) { if (err.blocked) throw err; fullHistory.lastError = `item ${id}: ${err.message}`; return null; /* hub off or not signed in */ }
+    } catch (err) { if (err.blocked) throw err; fullHistory.lastError = `item ${id}: ${err.message}`; MSC.log?.("warn", fullHistory.lastError); return null; /* hub off or not signed in */ }
   }
 
   // meowdb item pages you open: the card is saved to the hub (stats, requirements, icon).

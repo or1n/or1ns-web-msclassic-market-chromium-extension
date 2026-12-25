@@ -57,7 +57,16 @@
     { id: 1296, name: "Brown China Pants", category: "Bottom", favorite: false },
   ];
 
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // In a hidden tab Chrome stretches chained page timers to one a minute: there the service worker does the waiting.
+  async function sleep(ms) {
+    const timer = (t) => new Promise((r) => setTimeout(r, t));
+    for (let left = ms; left > 0 && globalThis.document?.hidden; left -= 20000) {
+      let r = null; try { r = await chrome.runtime.sendMessage({ type: "msc-sleep", ms: Math.min(20000, left) }); } catch { /* extension reloaded */ }
+      if (!r?.ok) return timer(left);
+      if (left <= 20000) return;
+    }
+    if (!globalThis.document?.hidden) return timer(ms);
+  }
   const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
   // ---- h`…`: builds DOM from a template written in this file, with createElement / textContent only ----
   // Values are never parsed as markup: in text they become text nodes (or the nodes / arrays of nodes they are), in an

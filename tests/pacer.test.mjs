@@ -118,3 +118,20 @@ test("gate: one queue per site, a new cool-down reaches everyone already waiting
   assert.equal(ctx.MSCGate.hostAllowed("https://www.nexon.com/maplestory/x", "g.nexonstatic.com"), true);
   assert.equal(ctx.MSCGate.hostAllowed("https://meso.watch/", "cozy.markets"), false);
 });
+
+test("gate: a slow pace learned by the hub cannot stall a site, and no turn is held longer than the worker lives", async () => {
+  const mem = {};
+  const area = { get: async (k) => (k in mem ? { [k]: mem[k] } : {}), set: async (o) => Object.assign(mem, o) };
+  let t = 1e12;   // every timer runs at once and moves this clock
+  const ctx = load({ chrome: { storage: { local: area, session: area } }, setTimeout: (f, ms) => setImmediate(() => { t += ms || 0; f(); }), clearTimeout() {} });
+  vm.runInContext(src("gate.js"), ctx);
+  const gate = ctx.MSCGate.create({ hubGet: async () => ({ pace: { delay: 30000, parallelCap: 1 } }), hubPost: async () => ({}), now: () => t, rand: () => 0 });
+  const a = await gate.slot("meowdb.com", 0, "/a");
+  await gate.done("meowdb.com", a.lease, { status: 200 });
+  const asked = t, b = await gate.slot("meowdb.com", 0, "/b");
+  assert.ok(b.lease && t - asked <= 5000, `second turn after ${t - asked} ms`);
+  await gate.done("meowdb.com", b.lease, { status: 200 });
+  const many = Array.from({ length: 12 }, () => gate.slot("meowdb.com", 0, "/c"));
+  const r = await many[11];
+  assert.deepEqual([r.held, r.lease], [true, undefined], "a turn further away than 20 s is answered 'ask again', not held");
+});

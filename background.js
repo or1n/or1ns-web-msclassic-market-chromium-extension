@@ -42,7 +42,7 @@ const gate = globalThis.MSCGate.create({
 async function siteFetch(url, opts = {}) {
   const host = new URL(url).hostname;
   let g = await gate.slot(host, 2, url);
-  if (g.again && g.wait <= 20000) { await new Promise((z) => setTimeout(z, g.wait)); g = await gate.slot(host, 2, url); }
+  for (let i = 0; i < 3 && g.again && g.wait <= 20000; i++) { await new Promise((z) => setTimeout(z, g.wait)); g = await gate.slot(host, 2, url); }
   if (!g.lease) throw Object.assign(new Error(`${host} is cooling down for ${Math.round(g.wait / 1000)} s`), { skipped: true });
   let r;
   try { r = await fetch(url, { ...opts, signal: AbortSignal.timeout(25000) }); }
@@ -74,6 +74,7 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
     run.then(send, (e) => send({ error: String(e) }));
     return true;
   }
+  if (msg?.type === "msc-sleep") { setTimeout(() => send({ ok: true }), Math.max(0, Math.min(20000, Number(msg.ms) || 0))); return true; }   // a hidden page's wait
   if (msg?.type === "msc-token-state") { send({ ok: !!TOKEN, error: tokenError }); return; }
 });
 // A scan or job holds off the automatic reload: its tab says so every 30 s ("msc-busy"); a mark older than 3 minutes (a closed or reloaded tab) no longer counts.

@@ -173,6 +173,7 @@
   /** The answer of a blocked site: nothing more is sent, callers end what they do. */
   const blockedError = (host, until) => { const e = new Error(`${host} blocked us: nothing is sent until ${new Date(until).toLocaleTimeString()}`); e.blocked = true; return e; };
   let lastBlock = 0;
+  let saidWaiting = 0;
   async function ask(msg) {
     let r = null;
     try { r = await chrome.runtime.sendMessage(msg); } catch { /* handled below */ }
@@ -188,6 +189,10 @@
         const g = await ask({ type: "msc-slot", host, cls, path });
         if (g.blocked) { lastBlock = Date.now(); throw blockedError(host, g.blocked); }
         if (g.lease) { PACE = g.pace || PACE; return g.lease; }
+        if (g.held) {   // the worker already did the waiting
+          if (Date.now() - saidWaiting > 60000) { saidWaiting = Date.now(); log("info", `waiting for ${host}'s turn: one request every ${Math.round((g.pace?.delay || 0) / 100) / 10} s, about ${Math.round(g.ahead / 1000)} s in line`); }
+          continue;
+        }
         if (g.banned && g.wait > 1500) await rateWait(g.wait, "the site asked us to slow down", was);
         else await nap(Math.min(g.wait || 500, 15000), was);
       }
