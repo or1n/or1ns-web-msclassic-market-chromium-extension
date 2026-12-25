@@ -90,7 +90,29 @@ test("against a site with a fixed limit the rate settles under it, with few hits
   }
   const end = 1000 / s.gap;
   assert.ok(end > 0.55 * limit && end <= limit, `rate ${end}`);
-  assert.ok(lastDayHits <= 3, `hits on the last day: ${lastDayHits} of ${hits}`);
+  assert.ok(lastDayHits <= 10, `hits on the last day: ${lastDayHits} of ${hits}`);
+});
+
+test("the count per window is never exceeded, a limit lowers it, and six hours forget it", () => {
+  const s = P.newState("meso.watch"), now = 1e12, sent = (n) => Array.from({ length: n }, (_, i) => now - (n - i) * 100);
+  assert.equal(P.quotaWait(s, sent(57), now), 0);
+  assert.equal(P.quotaWait(s, sent(58), now), 60000 - 58 * 100);
+  const hit = P.step(P.newState("cozy.markets"), answer(429), { windows: { n60: 200, n600: 200 } }, now, half).state;
+  assert.equal(P.quotas(hit, now)[60], 170);
+  assert.equal(P.quotas(P.aged(hit, now + 7 * 3600000), now + 7 * 3600000)[60], 250);
+});
+
+test("a state saved by the old pacer starts fresh and keeps a running cool-down", () => {
+  const old = { host: "cozy.markets", gap: 22000, c: 0.05, cool: 5000, coolKind: "block", strikes: [100] };
+  const s = P.migrate(old, "cozy.markets");
+  assert.deepEqual([s.gap, s.c, s.cool, s.coolKind, s.strikes.length, s.v], [150, null, 5000, "block", 1, 2]);
+});
+
+test("after a limit the speed comes back within an hour of clean answers", () => {
+  let s = P.newState("cozy.markets"), now = 1000;
+  s = P.step(s, answer(429, { retryAfter: "60" }), { epoch: 0, gap: s.gap }, now, half).state;
+  for (now += 60000; now < 3600000; now += 1000) s = P.step(s, answer(200), {}, now, half).state;
+  assert.ok(s.gap <= 250, `gap ${s.gap}`);
 });
 
 test("queue order: a click before a job before background, oldest first, and waiting moves up", () => {
@@ -131,7 +153,7 @@ test("gate: a slow pace learned by the hub cannot stall a site, and no turn is h
   const asked = t, b = await gate.slot("meowdb.com", 0, "/b");
   assert.ok(b.lease && t - asked <= 5000, `second turn after ${t - asked} ms`);
   await gate.done("meowdb.com", b.lease, { status: 200 });
-  const many = Array.from({ length: 12 }, () => gate.slot("meowdb.com", 0, "/c"));
-  const r = await many[11];
+  const many = Array.from({ length: 100 }, () => gate.slot("meowdb.com", 0, "/c"));
+  const r = await many[99];
   assert.deepEqual([r.held, r.lease], [true, undefined], "a turn further away than 20 s is answered 'ask again', not held");
 });

@@ -27,6 +27,8 @@
       // ask only for the days since the hub's newest day for this item (with the overlap); the hub merges overlapping days (a newer read replaces the older); no mark: days=all
       let days = "all"; try { const m = (await MSC.marks("meowdb.com", "history")).get(String(id)); const d = MSC.pure.daysBack(m?.ts); if (d) days = String(d); } catch { /* full history */ }
       const r = await siteFetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=${days}&interval=day&source=split`, { credentials: "include" });
+      // signed out: every further history request would get the same answer, so the run stops here
+      if (r.status === 401) throw Object.assign(new Error("sign in to meowdb.com first: the price history is only for signed-in accounts (nothing more was requested)"), { blocked: true });
       if (!r.ok) { fullHistory.lastError = `meowdb answered HTTP ${r.status} for item ${id}`; return null; }
       const json = await r.json();
       const name = givenId ? null : (document.querySelector("h1") || {}).textContent;
@@ -78,7 +80,7 @@
       const ids = q.json.urls.map((u) => u.split("item-db/")[1]).filter(Boolean);
       statusBar.clear(); statusBar.log(`${q.json.crate}: price history of ${ids.length} items${q.json.skipped ? ` (${q.json.skipped} already done, skipped)` : ""}${q.json.missing.length ? `, ${q.json.missing.length} items without a meowdb page yet` : ""}`);
       let next = 0, done = 0, filed = 0, empty = 0;
-      const worker = async () => { while (next < ids.length && !(await checkpoint())) { const id = ids[next++]; const r = await fullHistory(id, true); if (r && r.filed) filed++; else empty++; done++; statusBar.show(`History: ${done} of ${ids.length} items (${filed} filed)`, 100 * done / ids.length, "busy"); await sleep(250); } };
+      const worker = async () => { while (next < ids.length && !(await checkpoint())) { const id = ids[next++]; const r = await fullHistory(id, true); if (r && r.filed) filed++; else empty++; done++; statusBar.show(`History: ${done} of ${ids.length} items (${filed} filed)`, 100 * done / ids.length, "busy"); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
       statusBar.idle(`Crate done: ${filed} items filed, ${empty} not filed${empty && fullHistory.lastError ? ` (last problem: ${fullHistory.lastError})` : ""}`, empty ? "warn" : "ok"); fillCrates();
     } catch (err) { statusBar.show("Crate prices: " + err.message, null, "bad"); }

@@ -1,12 +1,24 @@
 // How fast one site may be asked. Pure (no browser, no clock of its own, `now` and `rand` come in): tests/pacer.test.mjs.
-// Rate r = 1000 / gap. AIMD: a limit cuts the rate and remembers the lowest rate seen to fail (the ceiling, c); good answers move the rate a quarter of
-// the way towards 85 % of c, never past it. Jitter only ever slows. A block (403, challenge page) stops: no timer retry, a cool-down that grows with each one.
+// Two brakes: a gap between requests (AIMD: a limit slows it, good answers win it back within minutes) and a count per sliding window
+// that is never exceeded. The counts come from what each site's limits showed in the logs, or from its documentation (meso.watch: 60 a minute).
+// A limit lowers the counts to 85 % of what was sent, for 6 hours only. Jitter only ever slows. A block (403, challenge page) stops: no
+// timer retry, a cool-down that grows with each one.
 (() => {
-  const HOUR = 3600000, DAY = 24 * HOUR;
-  const MIN_GAP = { "cozy.markets": 150, "meowdb.com": 1000, "meso.watch": 2000, "cdn.meowdb.com": 200, "kerning.gg": 800, "www.g2g.com": 800, "www.nexon.com": 1000, "g.nexonstatic.com": 1000 };
-  const START = { "cozy.markets": 250, "meowdb.com": 1200, "meso.watch": 2500 };
-  const DEFAULT_GAP = 600, R_MIN = 1 / 30, CAP_MAX = 4, OK_STEP = 100, STEP_MS = 5 * 60000, HISTORY = 30;
-  const minGap = (host) => MIN_GAP[host] ?? DEFAULT_GAP;
+  const HOUR = 3600000, DAY = 24 * HOUR, FORGET = 6 * HOUR;
+  // min/start: ms between requests; cap/max: requests in flight (first and highest); q: { window in seconds: requests }
+  const SITES = {
+    "cozy.markets": { min: 100, start: 150, cap: 4, max: 6, q: { 10: 60, 60: 250, 600: 1400 } },   // 429s at about 300 a minute and 1800 per 10 minutes
+    "meowdb.com": { min: 250, start: 300, cap: 3, max: 4, q: { 60: 90, 600: 360 } },   // a 429 with an hour's wait after about 780 in 16 minutes
+    "meso.watch": { min: 250, start: 300, cap: 2, max: 2, q: { 60: 58 } },   // documented: 60 a minute
+    "cdn.meowdb.com": { min: 100, start: 150, cap: 4, max: 6 },
+    "classicrank.com": { min: 800, start: 800, cap: 2, max: 2, q: { 60: 40 } },
+    "kerning.gg": { min: 800, start: 800 }, "www.g2g.com": { min: 800, start: 800 }, "www.nexon.com": { min: 1000, start: 1000 }, "g.nexonstatic.com": { min: 1000, start: 1000 },
+  };
+  const OTHER = { min: 600, start: 600 };
+  const site = (host) => ({ cap: 2, max: 4, q: {}, ...(SITES[host] || OTHER) });
+  const MIN_GAP = Object.fromEntries(Object.entries(SITES).map(([h, c]) => [h, c.min]));
+  const V = 2, R_MIN = 1 / 30, OK_STEP = 30, STEP_MS = 60000, CAP_STEP = 100, HISTORY = 30;
+  const minGap = (host) => site(host).min;
 
   /** Retry-After in both forms (seconds, or an HTTP date) as milliseconds; 0 when absent or unreadable. Never shortened below what the site said (7 days at most). */
   function retryAfterMs(value, now) {
@@ -28,17 +40,39 @@
   }
 
   function newState(host) {
-    return { host, gap: START[host] ?? Math.max(minGap(host), DEFAULT_GAP), c: null, cAt: 0, epoch: 0, cool: 0, coolKind: null, strikes: [], okRun: 0, limitRun: 0, noRun: 0, changed: 0, hold: 0, cap: 2, capRun: 0, canary: 0, open: null, history: [], seen: 0 };
+    return { v: V, host, gap: site(host).start, c: null, cAt: 0, epoch: 0, cool: 0, coolKind: null, strikes: [], okRun: 0, limitRun: 0, noRun: 0, changed: 0, hold: 0, cap: site(host).cap, capRun: 0, canary: 0, open: null, history: [], seen: 0, learned: {} };
   }
 
-  /** The state with its age taken off: an old ceiling is trusted a little less each week without a limit, an old strike is forgotten. */
-  function aged(state, now) {
-    const s = { ...state, strikes: (state.strikes || []).filter((t) => now - t < 7 * DAY) };
-    if (s.c && now - s.cAt > 3 * DAY) {
-      const weeks = Math.floor((now - s.cAt - 3 * DAY) / (7 * DAY));
-      if (weeks > 0) { s.c *= Math.pow(1.05, weeks); s.cAt += weeks * 7 * DAY; }
-      if (0.85 * s.c >= 1000 / minGap(s.host)) s.c = null;
+  /** A state saved by an older version starts fresh; a running cool-down, the blocks and the record of limits are kept. */
+  function migrate(state, host) {
+    if (state && state.v === V) return state;
+    const s = newState(host);
+    if (!state) return s;
+    return { ...s, cool: state.cool || 0, coolKind: state.coolKind ?? null, strikes: state.strikes || [], history: state.history || [], epoch: state.epoch || 0, seen: state.seen || 0 };
+  }
+
+  /** The counts allowed now: the site's own, lowered by what a limit in the last 6 hours showed. */
+  function quotas(s, now) {
+    const q = { ...site(s.host).q };
+    for (const [w, l] of Object.entries(s.learned || {})) if (l.until > now) q[w] = Math.min(q[w] ?? Infinity, l.n);
+    return q;
+  }
+  /** How long until one more request fits every window (0: now). `times` are the send times, oldest first. */
+  function quotaWait(s, times, now) {
+    let wait = 0;
+    for (const [w, n] of Object.entries(quotas(s, now))) {
+      const ms = Number(w) * 1000, recent = times.filter((t) => now - t < ms);
+      if (recent.length >= n) wait = Math.max(wait, recent[recent.length - n] + ms - now);
     }
+    return wait;
+  }
+
+  /** The state with its age taken off: a ceiling and a lowered count are forgotten after 6 hours, a strike after a week. */
+  function aged(state, now) {
+    const s = { ...migrate(state, state.host) };
+    s.strikes = (s.strikes || []).filter((t) => now - t < 7 * DAY);
+    s.learned = Object.fromEntries(Object.entries(s.learned || {}).filter(([, l]) => l.until > now));
+    if (s.c && now - s.cAt >= FORGET) s.c = null;
     return s;
   }
 
@@ -62,10 +96,10 @@
       if (s.open) { out.cleared = { ...s.open, cleared_at: now, waited_ms: now - s.open.hit_at }; s.history = [...s.history.slice(-(HISTORY - 1)), out.cleared]; s.open = null; }
       if (s.canary > 0 && --s.canary === 0) s.cap = Math.max(s.cap, 1);
       if (now >= s.hold) {
-        if (++s.capRun >= 300 && s.cap < CAP_MAX) { s.cap++; s.capRun = 0; }
+        if (++s.capRun >= CAP_STEP && s.cap < site(s.host).max) { s.cap++; s.capRun = 0; }
         if (++s.okRun >= OK_STEP && now - s.changed >= STEP_MS) {
-          const rMax = 1000 / minGap(s.host), r = 1000 / s.gap, goal = s.c ? Math.min(rMax, 0.85 * s.c) : rMax;
-          const next = s.c ? r + 0.25 * Math.max(0, goal - r) : Math.min(goal, r * 1.05);
+          const rMax = 1000 / minGap(s.host), r = 1000 / s.gap, goal = s.c ? Math.min(rMax, 0.9 * s.c) : rMax;
+          const next = s.c ? r + 0.5 * Math.max(0, goal - r) : Math.min(goal, r * 1.25);
           if (next > r) { s.gap = Math.max(minGap(s.host), 1000 / next); s.changed = now; }
           s.okRun = 0;
         }
@@ -85,7 +119,8 @@
       const sent = 1000 / s.gap, n60 = req.windows?.n60 || 0, seen = n60 >= 30 ? n60 / 60 : sent;
       s.c = Math.min(s.c || Infinity, seen); s.cAt = now;
       s.gap = 1000 / Math.max(R_MIN, (block ? 0.5 : 0.7) * Math.min(sent, seen));
-      s.epoch++; s.cap = 1; s.canary = 3; s.changed = now; s.hold = now + (block ? 2 * HOUR : 30 * 60000); s.limitRun++;
+      s.epoch++; s.cap = 1; s.canary = 3; s.changed = now; s.hold = now + (block ? 2 * HOUR : 5 * 60000); s.limitRun++;
+      for (const [w, n] of [[60, n60], [600, req.windows?.n600 || 0]]) if (n >= 30) s.learned = { ...s.learned, [w]: { n: Math.floor(0.85 * n), until: now + FORGET } };
       if (block) s.strikes = [...s.strikes, now];
     }
     let wait;
@@ -119,5 +154,5 @@
     return best;
   }
 
-  globalThis.MSCPacer = { MIN_GAP, minGap, retryAfterMs, classify, newState, aged, step, windows, pickNext };
+  globalThis.MSCPacer = { MIN_GAP, site, minGap, retryAfterMs, classify, newState, migrate, quotas, quotaWait, aged, step, windows, pickNext };
 })();

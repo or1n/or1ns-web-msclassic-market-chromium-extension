@@ -76,7 +76,7 @@
     } });
     const acks = { failed: 0, skipped: 0, duplicate: 0 };
     if (t.size) progress(`resuming: ${t.size} item(s) were already scanned`);
-    await pool(t.todo(ids), 1, async (id) => {   // one page at a time: the pace decides the speed
+    await pool(t.todo(ids), 3, async (id) => {   // several items at once: the gate decides the speed
       if (await checkpoint()) return;
       try {
         // cozyRef: the site's own id (found by name for the hub's numbers), null for an item the site does not have
@@ -128,7 +128,7 @@
         if (plan.skipped) progress(`${plan.skipped} item(s) already fresh in the hub, not read again`);
         const t = MSC.tracker({ state: job.state, save: (c) => postJob(job.id, { checkpoint: c }) }), ids = await MSC.needOrder("cozy.markets", t.todo(plan.todo));
         let n = t.size, sales = 0; const failed = [];
-        await pool(ids, 2, async (id) => {
+        await pool(ids, 4, async (id) => {
           if (await checkpoint()) return;
           try { sales += await captureHistory(id); await t.mark(id); } catch (e) { if (e.blocked) throw e; failed.push(id); }
           progress(`history ${++n} of ${plan.todo.length} (${sales} sales)`);
@@ -210,8 +210,8 @@
         const plan = (await getHub("/api/ledger/plan")) || {}, items = (plan.items || []).slice(0, Math.max(1, Math.min(500, Number(p.limit) || 500)));
         const t = MSC.tracker({ state: job.state, save: (c) => postJob(job.id, { checkpoint: c }) });
         let n = t.size, filed = 0; const failed = [];
-        for (const it of items.filter((x) => t.todo([x.id]).length)) {
-          if (await checkpoint()) break;
+        await pool(items.filter((x) => t.todo([x.id]).length), 3, async (it) => {
+          if (await checkpoint()) return;
           try {
             const cid = await MSC.cozyRef(it.id);
             if (cid) {
@@ -221,7 +221,7 @@
             await t.mark(it.id);
           } catch (e) { if (e.blocked) { await t.commit(); throw e; } failed.push(it.id); }
           progress(`ledger ${++n} of ${items.length} (${filed} days filed)`);
-        }
+        });
         await t.commit();
         result = { count: n - failed.length, asked: items.length, days: filed, failed: failed.slice(0, 50) };
       } else if (job.kind === "mesowatch-scan") {

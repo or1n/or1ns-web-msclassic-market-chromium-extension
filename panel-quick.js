@@ -88,11 +88,11 @@
         async draw() { const st = await getKey("msc.kerning.v1", null), r = await MSC.hubCall("/api/megaphone", "GET"), items = r?.ok ? r.json.items || [] : null;
           return h`This tab: ${st ? `${st.reads} read(s), last ${when(st.at)} (${st.ok ? "saved" : "hub refused"})` : "nothing read yet"}<br>Hub: ${items ? `${items.length} items with a megaphone price, newest ${items[0] ? ago(items[0].captured_at) : "never"}` : "not reachable"}`; },
         run: null },
-      classicrank: { title: "Worn amounts", note: "The fashion page is read once per page view. Change world or window on the site, or press Read now.",
+      classicrank: { title: "Worn amounts", note: "The fashion page is read once per page view. Read now reads every world and time window.",
         async draw() { const st = await getKey("msc.classicrank.v1", null); if (!st) return "Not read on this page yet.";
           const nums = st.result && typeof st.result === "object" ? Object.entries(st.result).filter(([, v]) => typeof v === "number").slice(0, 4).map(([k, v]) => `${k} ${v}`).join(", ") : "";
           return h`Last read ${when(st.at)}: ${st.ok ? "saved" : "the hub refused it"}${nums ? h`<br>${nums}` : ""}<br>${st.url}`; },
-        async run() { const x = await MSC.classicrankRead?.(); return x?.r.ok ? "Worn amounts saved." : "The hub did not take the page."; } },
+        async run() { const x = await MSC.classicrankRead?.(); return x?.r.ok ? `${x.saved} worn amounts saved.` : "No worn amounts were read."; } },
     };
     const sp = SITE_PANES[LAY.id];
     if (sp) {

@@ -3,10 +3,10 @@
 // chrome.storage.local, so it survives a stopped worker and a browser restart. Every limit is recorded with exact times and sent to the hub.
 (() => {
   const P = globalThis.MSCPacer;
-  const KEY = "msc.pacer.v1", HOLD_REPLY_MS = 20000, HUB_GAP_MAX = 5000, LEASE_MS = 35000, FORGET_MS = 90 * 86400000, TIMES_MAX = 600;
+  const KEY = "msc.pacer.v1", HOLD_REPLY_MS = 20000, LEASE_MS = 35000, FORGET_MS = 90 * 86400000, TIMES_MAX = 2500;
 
   /** @param {{ hubGet: (path: string) => Promise<any>, hubPost: (path: string, body: any) => Promise<any>, now?: () => number, rand?: () => number }} io */
-  function create({ hubGet, hubPost, now = () => Date.now(), rand = Math.random }) {
+  function create({ hubPost, now = () => Date.now(), rand = Math.random }) {
     let states = {}, times = {}, seq = 0;
     const hubPace = {}, tat = {}, waiting = {}, leases = new Map(), timers = {};
     const ready = (async () => {
@@ -17,14 +17,10 @@
       } catch { /* memory only */ }
     })();
     const save = async () => { try { await chrome.storage.local.set({ [KEY]: states }); } catch (e) { console.warn("pacer state not saved", e); } };
-    const state = (host) => (states[host] ||= P.newState(host));
-    const pace = async (host) => {
-      if (!hubPace[host]) { try { hubPace[host] = (await hubGet(`/api/pace?host=${encodeURIComponent(host)}`))?.pace || null; } catch { /* hub off: our own state */ } }
-      return hubPace[host];
-    };
-    // the hub's learned gap is a hint only: its old quota rule had grown to 22 to 30 s a request and stalled whole jobs; real limits are pacer.js's job
-    const gapOf = (host) => Math.max(state(host).gap, Math.min(HUB_GAP_MAX, hubPace[host]?.delay || 0), P.minGap(host));
-    const capOf = (host) => { const s = state(host); return Math.max(1, Math.min(s.cap, s.canary > 0 ? 1 : 4, hubPace[host]?.parallelCap ?? 4)); };
+    const state = (host) => (states[host] = P.migrate(states[host], host));
+    // the pace is this side's alone: the hub only records it (its old learned gaps of 22 to 30 s stalled whole jobs)
+    const gapOf = (host) => Math.max(state(host).gap, P.minGap(host));
+    const capOf = (host) => { const s = state(host); return s.canary > 0 ? 1 : Math.max(1, s.cap); };
     const inFlight = (host) => { let n = 0; for (const [id, l] of leases) { if (now() > l.until) leases.delete(id); else if (l.host === host) n++; } return n; };
     const view = (host) => ({ delay: Math.round(gapOf(host)), parallelCap: capOf(host), avgMs: hubPace[host]?.avgMs ?? null, coolUntil: state(host).cool, ceiling: state(host).c });
 
@@ -39,7 +35,9 @@
           return;
         }
         if (inFlight(host) >= capOf(host)) { timers[host] = setTimeout(() => pump(host), 500); return; }
-        const start = Math.max(t, tat[host] || 0);
+        const full = P.quotaWait(s, times[host] || [], t);   // the site's count per window is never exceeded
+        if (full > HOLD_REPLY_MS) { for (const w of q.splice(0)) w.reply({ wait: full, banned: false, again: true }); return; }
+        const start = Math.max(t + full, tat[host] || 0);
         if (start > t) { timers[host] = setTimeout(() => pump(host), start - t); return; }
         const [w] = q.splice(P.pickNext(q, t), 1);
         tat[host] = t + gapOf(host) * (1 + rand() * 0.2);   // jitter only ever slows
@@ -54,10 +52,11 @@
 
     /** A turn for one request. Resolves to { lease } to send now, { wait, again } to ask again later, or { blocked } (send nothing). */
     async function slot(host, cls = 1, path = "") {
-      await ready; await pace(host);
+      await ready;
       const s = state(host), t = now();
       if (s.cool > t) return s.coolKind === "block" ? { blocked: s.cool, wait: s.cool - t, banned: true } : { wait: s.cool - t, banned: true, again: true };
-      const ahead = (waiting[host]?.length || 0) * gapOf(host) + Math.max(0, (tat[host] || 0) - t);
+      const full = P.quotaWait(s, times[host] || [], t);
+      const ahead = (waiting[host]?.length || 0) * gapOf(host) + Math.max(full, (tat[host] || 0) - t, 0);
       // never hold a reply longer than the worker is sure to live: wait here (worker timers run at full speed, a hidden page's do not), then "ask again"
       if (ahead > HOLD_REPLY_MS) { await new Promise((z) => setTimeout(z, Math.min(HOLD_REPLY_MS, ahead - HOLD_REPLY_MS / 2))); return { wait: 0, banned: false, again: true, held: true, ahead, pace: view(host) }; }
       return new Promise((reply) => { (waiting[host] ||= []).push({ cls, at: t, reply, path }); pump(host); });

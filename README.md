@@ -72,8 +72,8 @@ Screenshots use public pages; personal data is covered; dark theme.
 | **Extension** | Manifest V3, content script per site plus one service worker; Shadow DOM panel; no libraries |
 | **Back end** | Posts to the MSClassic hub on port 8770 through an allow-listed relay |
 | **Data** | Declared fields are sent (meowdb item cards and the ClassicRank page go as HTML, parsed by the hub, not stored). Market data is always read again |
-| **Speed** | Reads the page's own JSON where possible; static data already held is skipped; timers pause in hidden tabs |
-| **Safety** | `storage` and `alarms` permissions and the listed hosts only; 1.2 s between requests, `Retry-After` respected; device token on hub calls |
+| **Speed** | Reads the page's own JSON where possible; static data already held is skipped; several requests in flight under a per-site gap and count per window, timed in the worker so hidden tabs do not slow them |
+| **Safety** | `storage`, `alarms` and `declarativeNetRequestWithHostAccess` permissions and the listed hosts only; per-site limits, `Retry-After` respected, a block stops; cookie popups are refused, never accepted; device token on hub calls |
 | **Quality** | File and load-order checks run with every release |
 
 <details>
@@ -85,7 +85,8 @@ Screenshots use public pages; personal data is covered; dark theme.
 - **Direct readers over page scraping**: the page's own JSON, feed rows or a public API are read instead of page text; each reader posts to its own hub route and no page is stored. Every request goes through one shared, adaptive per-site gate, and a block stops the reading.
 - **Static data is skipped, market data never**: `need.js` asks the hub what it already holds, and per-item watermarks send only rows newer than the hub's newest.
 - **Cheap background work**: one worker relays hub calls through an allow list, icons sync rarely in bulk, timers pause in hidden tabs.
-- **Security**: permissions `storage` and `alarms` plus the listed hosts only; hub calls carry a device token and pass a fixed route list; no page is stored.
+- **Job tabs only**: pictures, fonts and video of the permitted hosts are not loaded in a tab that runs a job; normal browsing is untouched.
+- **Security**: permissions `storage`, `alarms` and `declarativeNetRequestWithHostAccess` plus the listed hosts only; hub calls carry a device token and pass a fixed route list; no page is stored.
 - **Tests**: file and load-order checks run from the hub via `node scripts/check.mjs`.
 
 </details>
