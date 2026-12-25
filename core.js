@@ -7,7 +7,7 @@
 //  - Scan (24 h only) reads the listings API and each item page, one request at a time, 100 ms apart.
 //    Results go to the local hub; if the hub is off, a file is downloaded instead.
 //  - The meowdb item card and the ClassicRank fashion page are sent to the hub on this PC as page HTML; the hub parses it and does not store it.
-// Shop names and usernames are NOT exported.
+// Shop names and usernames are NOT exported: background.js (outbox.js, scrub) removes them from every capture before it is kept or sent.
 (() => {
   // On the local apps (127.0.0.1 / localhost) the extension only marks the page, so an app can tell it is installed.
   if (location.hostname === "127.0.0.1" || location.hostname === "localhost") {
@@ -36,6 +36,10 @@
       return { source: window, data: { __mscdata: true, url: m.url, json: m.json } };
     };
     document.addEventListener("msc-" + nonce, (ev) => { const e = accept(/** @type {any} */ (ev).detail); if (e) for (const fn of handlers) fn(e); });
+    // inject.js (MAIN world, document_start) says "msc-ready"; whichever of the two runs first, the secret reaches it before any page script runs
+    const hello = () => document.dispatchEvent(new CustomEvent("msc-hs", { detail: nonce }));
+    document.addEventListener("msc-ready", hello, { once: true });
+    hello();
     return { nonce, accept, on: (fn) => { handlers.add(fn); } };
   })();
   const HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/[^/]+:8770\/\*$/.test(h)).slice(0, -2);   // one place: manifest.json
@@ -165,7 +169,7 @@
     return fallback;
   }
   async function setKey(key, value) {
-    try { await chrome.storage.local.set({ [key]: value }); } catch { /* not saved */ }
+    try { await chrome.storage.local.set({ [key]: value }); } catch (e) { MSC.log?.("warn", `not saved in the extension storage (${key}): ${e?.message}`); }
   }
   const newItem = (x) => ({ id: x.id, name: x.name || `Item ${x.id}`, category: x.category || guessCategory(x.name || ""), favorite: !!x.favorite, last_scanned: x.last_scanned || null, lowest: x.lowest ?? null, listings: x.listings ?? null, game_id: x.game_id ?? null });
   // Equipment can be gender-locked: tops 1040 / 1041, overalls 1050 / 1051, bottoms 1060 / 1061 are male / female (same rule as the web apps).
@@ -187,6 +191,12 @@
   const catChanged = (snap, row) => (snap ? CAT_FIELDS.filter((f) => (row[f] ?? null) !== snap[f]) : [...CAT_FIELDS]);
   const logic = {
     CAT_FIELDS,
+    /** The rows of a site answer that have the expected shape, and a drift warning when fewer than 80 % do or none of a non-empty payload. */
+    shape(rows, ok) {
+      const all = Array.isArray(rows) ? rows : [], good = all.filter((r) => r && typeof r === "object" && ok(r));
+      const bad = rows !== undefined && !Array.isArray(rows);
+      return { rows: good, drift: bad || (all.length > 0 && good.length < all.length * 0.8) ? `${good.length} of ${bad ? "a non-list payload" : all.length + " rows"} have the expected shape` : null };
+    },
     catSnap,
     catChanged,
     /** What goes to /api/catalog: only the rows with pending fields, and only those fields (the scan numbers travel together). */
@@ -260,6 +270,16 @@
     },
   };
 
+  // checked rows of a site's answer; a changed site is said out loud instead of quietly giving nothing
+  const shape = (label, rows, ok) => { const r = logic.shape(rows, ok); if (r.drift) MSC.log?.("warn", `${label}: the site's data may have changed (${r.drift})`); return r.rows; };
+  // what the page itself already loaded (inject.js), by path and query, used instead of asking the site again while it is fresh
+  const PAGE = new Map(), PAGE_MS = 60000;
+  const pageCache = {
+    put(url, json, now = Date.now()) { try { const u = new URL(url, location.href); PAGE.set(u.pathname + u.search, { json, at: now }); if (PAGE.size > 40) PAGE.delete(PAGE.keys().next().value); } catch { /* not a URL */ } },
+    take(url, now = Date.now()) { try { const u = new URL(url, location.href), k = u.pathname + u.search, hit = PAGE.get(k); PAGE.delete(k); return hit && now - hit.at < PAGE_MS ? hit.json : null; } catch { return null; } },
+  };
+  MSC.pageChannel.on((e) => { if (e.data?.__mscdata && /(^|\.)cozy\.markets$/.test(location.hostname) && !e.data.json.msc) pageCache.put(e.data.url, e.data.json); });
+
   // ONE table: what each website gets in the panel and the console. Decided from location.hostname; to support a new site add a row.
   //  tabs     [id, label] of the panel panes shown there (panes live in panel.js); "site" is the reader-status pane (kind decides its content)
   //  tools    footer buttons that make sense there (alerts, gaps, card, places)
@@ -313,5 +333,7 @@
     genderOfId: { get: () => genderOfId, enumerable: true },
     ctl: { get: () => ctl, enumerable: true },
     logic: { get: () => logic, enumerable: true },
+    shape: { get: () => shape, enumerable: true },
+    pageCache: { get: () => pageCache, enumerable: true },
   });
 })();

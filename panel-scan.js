@@ -155,7 +155,9 @@
       } catch { /* hub off */ }
     }
     let scanning = false;
-    async function runScan(ids) {
+    // the same one runner per site as the app jobs (jobq.js): a scan here waits for a job in another tab
+    const runScan = (ids) => MSC.withSiteLock(location.hostname, () => scanNow(ids), () => status("Waiting for the scan or job in another tab.", "warn"));
+    async function scanNow(ids) {
       if (!ids.length) return status("Tick at least one item first.", "warn");
       if (scanning) return status("A scan is already running.", "warn");
       scanning = true;
@@ -170,9 +172,11 @@
         try { for (const id of ids) {
           if (await MSC.checkpoint()) break;
           status(`${out.length + 1}/${ids.length}: reading item ${id}`);
-          const page = await fetchItemPage(id);
+          const cid = MSC.cozyRef ? await MSC.cozyRef(id) : id;
+          if (!cid) continue;   // the site does not have it
+          const page = await fetchItemPage(cid);
           await sleep(DELAY_MS);
-          const rows = await captureListings(id, (t) => status(t));
+          const rows = await captureListings(cid, (t) => status(t));
           if (rows.partial) break;   // cut by Stop: never saved as this item's whole set
           const it = ctx.catalog.find((x) => x.id === id) || newItem({ id, name: page.item_name });
           const lows = rows.map((r) => r.price).filter((p) => Number.isFinite(p) && p > 0);
@@ -197,7 +201,7 @@
         if (!out.length) return status(`${why}Nothing was read.`, halted ? "bad" : "warn");
         try {
           const res = await MSC.sendIngest(payload);
-          status(`Saved to the hub: ${out.length} item(s), ${listings} listings (${res.saved.length} files).`, "ok");
+          status(res.queued ? `Hub not reached: ${out.length} item(s), ${listings} listings are kept and sent when it runs.` : `Saved to the hub: ${out.length} item(s), ${listings} listings (${res.saved.length} files).`, res.queued ? "warn" : "ok");
           let sold = 0;
           if (!halted) {
             await uploadMissingIcons(out.map((o) => o.item_id).filter(Boolean));
@@ -206,7 +210,7 @@
           status(`${why}Saved to the hub: ${out.length} item(s), ${listings} listings, ${sold} sales seen.`, why ? "warn" : "ok");
         } catch {
           const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-          download(out.length === 1 ? `cozy-${out[0].item_id}-${slug(out[0].item_name)}-24h-${stamp}.json` : `cozy-scan-${out.length}-items-24h-${stamp}.json`, JSON.stringify(payload, null, 2));
+          download(out.length === 1 ? `cozy-${out[0].item_id}-${slug(out[0].item_name)}-24h-${stamp}.json` : `cozy-scan-${out.length}-items-24h-${stamp}.json`, JSON.stringify(payload, (k, v) => (k === "shop" || k === "shop_title" ? undefined : v), 2));   // no shop or user names leave the page
           status(`Hub not reachable, saved a file instead: ${listings} listings.`, "warn");
         }
       } catch (err) {

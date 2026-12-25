@@ -13,7 +13,7 @@
     try {
       const got = await chrome.storage.local.get(KEY);
       if (got[KEY] && Date.now() - got[KEY] < 24 * 3600 * 1000) return;     // once a day
-      const resp = await fetch(src.path, { credentials: "same-origin" });
+      const resp = await globalThis.MSC.siteFetch(src.path, { credentials: "same-origin" }, { cls: 2 });
       if (!resp.ok) return;
       const rows = src.parse(await resp.json()).filter((r) => r.id != null);
       if (!rows.length) return;

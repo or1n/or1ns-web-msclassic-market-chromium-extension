@@ -58,7 +58,9 @@
     }
     return out.slice(0, 400);
   };
-  globalThis.MSCPure = { nxDays, AVG_REFRESH_S, OVERLAP_DAYS, OVERLAP_HOURS, avgDue, pointFor, rowsSince, pageDone, rowSig, sinceDay, sinceTs, daysBack };
+  /** A Retry-After header (seconds or an HTTP date) in seconds; 0 when absent. */
+  const retryAfterS = (v, now = Date.now()) => { if (!v) return 0; const s = /^\d+$/.test(String(v).trim()) ? Number(v) : (Date.parse(v) - now) / 1000; return Number.isFinite(s) && s > 0 ? s : 0; };
+  globalThis.MSCPure = { retryAfterS, nxDays, AVG_REFRESH_S, OVERLAP_DAYS, OVERLAP_HOURS, avgDue, pointFor, rowsSince, pageDone, rowSig, sinceDay, sinceTs, daysBack };
   const MSC = globalThis.MSC;
   if (!MSC) return;
   const KEY = "msc.need.v1.", MAX_PAGES = 6, memo = new Map();

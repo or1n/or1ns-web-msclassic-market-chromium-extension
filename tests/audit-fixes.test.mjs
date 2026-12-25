@@ -13,6 +13,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
 
 // ---- background.js in a sandbox ----
+const memStore = () => { const q = { queue: [], dead: [] }; let n = 0; return { q, add: async (s, e) => { q[s].push({ ...e, n: ++n }); }, first: async (s) => (q[s][0] ? { ...q[s][0] } : null), put: async (s, e) => { q[s] = q[s].map((x) => (x.n === e.n ? { ...e } : x)); }, del: async (s, k) => { q[s] = q[s].filter((x) => x.n !== k); }, count: async (s) => q[s].length, bytes: async (s) => q[s].reduce((a, e) => a + e.bytes, 0) }; };
 function worker({ alarms = {}, session = {}, local = {}, hub = () => ({}) } = {}) {
   const on = { message: [], alarm: [] }, calls = { fetch: [], created: [], reload: 0 };
   const area = (data) => ({ get: async (k) => (k in data ? { [k]: data[k] } : {}), set: async (o) => { Object.assign(data, plain(o)); }, remove: async (k) => { delete data[k]; } });
@@ -25,9 +26,12 @@ function worker({ alarms = {}, session = {}, local = {}, hub = () => ({}) } = {}
     action: { onClicked: event(), setBadgeText() {}, setBadgeBackgroundColor() {}, setTitle() {} },
   };
   const fetch = async (url, opts = {}) => { calls.fetch.push({ url: String(url), method: opts.method || "GET" }); const body = hub(String(url)); return { ok: true, status: 200, json: async () => body }; };
-  const ctx = { chrome, fetch, console, URL, setTimeout, clearTimeout, setInterval, clearInterval, crypto: { randomUUID: () => "id" }, Uint8Array, btoa };
+  let ids = 0;
+  const ctx = { chrome, fetch, console, URL, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval, crypto: { randomUUID: () => "id" + ++ids }, Uint8Array, btoa, MSC_OUTBOX_STORE: memStore() };
   ctx.globalThis = ctx;
-  vm.runInNewContext(src("background.js"), ctx);
+  vm.createContext(ctx);
+  ctx.importScripts = (...files) => { for (const f of files) vm.runInContext(src(f), ctx); };
+  vm.runInContext(src("background.js"), ctx);
   const send = (msg, tab) => new Promise((ok) => { let waiting = false; for (const f of on.message) if (f(msg, { id: "me", tab }, ok) === true) waiting = true; if (!waiting) setImmediate(() => ok(undefined)); });
   return { calls, send, alarm: async (name) => { for (const f of on.alarm) await f({ name }); await settle(); } };
 }
@@ -66,8 +70,8 @@ test("X1/X8: nothing else passes, and no path can climb out of an allowed route"
 
 test("X6/X7: a worker restart keeps the alarm that is there and starts no timers of its own", async () => {
   const fresh = worker(); await settle();
-  assert.deepEqual(fresh.calls.created, ["icon-sync"]);
-  const again = worker({ alarms: { "icon-sync": { periodInMinutes: 360 } } }); await settle();
+  assert.deepEqual(fresh.calls.created.sort(), ["build-check", "icon-sync"]);
+  const again = worker({ alarms: { "icon-sync": { periodInMinutes: 360 }, "build-check": { periodInMinutes: 2 } } }); await settle();
   assert.deepEqual(again.calls.created, []);
   assert.doesNotMatch(src("background.js"), /setTimeout\((badge|syncSkillIcons)|syncMeowdbIcons\(false\), 60000/);
 });
@@ -93,14 +97,19 @@ test("X15: a new build waits while a scan says it is running", async () => {
   assert.equal(stale.calls.reload, 1);
 });
 
-test("X22: a block outlives the worker", async () => {
-  const session = {};
-  const first = worker({ session });
-  await first.send({ type: "msc-ban", host: "cozy.markets", until: Date.now() + 600000 });
-  const next = worker({ session });
-  const r = await next.send({ type: "msc-slot", host: "cozy.markets", delay: 100 });
+test("X22: a cool-down outlives the worker, and a block sends nothing", async () => {
+  const local = {};
+  const first = worker({ local });
+  const g = await first.send({ type: "msc-slot", host: "cozy.markets" });
+  await first.send({ type: "msc-done", host: "cozy.markets", lease: g.lease, answer: { status: 429, retryAfter: "600" } });
+  const next = worker({ local });
+  const r = await next.send({ type: "msc-slot", host: "cozy.markets" });
   assert.equal(r.banned, true);
   assert.ok(r.wait > 500000);
+  const h = await next.send({ type: "msc-slot", host: "meso.watch" });
+  await next.send({ type: "msc-done", host: "meso.watch", lease: h.lease, answer: { status: 403 } });
+  const b = await next.send({ type: "msc-slot", host: "meso.watch" });
+  assert.ok(b.blocked > Date.now() + 25 * 60000 && !b.lease);
 });
 
 test("X21: no idle gate that needs a permission the extension does not have", () => {
@@ -112,7 +121,8 @@ function core(hostname = "cozy.markets") {
   const ctx = {
     console, Date, Set, Map, JSON, Object, Array, Uint8Array, URL,
     crypto: { getRandomValues: (a) => a }, location: { hostname }, chrome: { runtime: { getManifest: () => ({ host_permissions: ["http://127.0.0.1:8770/*"], version: "1" }) } },
-    document: { documentElement: { dataset: {} }, addEventListener() {} },
+    document: { documentElement: { dataset: {} }, addEventListener() {}, dispatchEvent: () => true },
+    CustomEvent: class { constructor(n, i) { this.type = n; this.detail = i?.detail; } },
   };
   ctx.globalThis = ctx; ctx.window = ctx;
   vm.runInNewContext(src("core.js"), ctx);
@@ -187,7 +197,7 @@ test("X19: cdn.meowdb.com has no panel and the start is skipped there", () => {
 test("X9/X10: a Stop pressed during a wait ends it; a stale Stop does not, and idle never clears it", async () => {
   const ctl = { paused: false, stopped: false };
   const MSC = { ctl, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), DELAY_MS: 200 };
-  const ctx = { MSC, console, Date, Math, Map, setTimeout, clearTimeout, setInterval, clearInterval, Object, Promise };
+  const ctx = { MSC, console, Date, Math, Map, URL, setTimeout, clearTimeout, setInterval, clearInterval, Object, Promise };
   ctx.globalThis = ctx;
   vm.runInNewContext(src("fetch.js"), ctx);
   const waiting = MSC.nap(60000);

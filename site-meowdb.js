@@ -3,7 +3,7 @@
   const MSC = globalThis.MSC;
   if (!MSC) return;   // core.js stopped early (a local app page): nothing to do here
   const {
-    PREFS_KEY, banner, checkpoint, ctl, getKey, hideBanner, hubCall, nap, sendToHub, siteFetch, sleep,
+    PREFS_KEY, banner, checkpoint, ctl, getKey, hideBanner, hubCall, sendToHub, siteFetch, sleep,
     statusBar,
   } = MSC;
   MSC.pageChannel.on(async (e) => {
@@ -18,7 +18,6 @@
   let worldText = null;
   async function fullHistory(givenId, quiet) {
     const id = givenId || (location.pathname.match(/\/item-db\/(\d+)/) || [])[1]; if (!id) return null;
-    const was = ctl.stopped;
     try {
       if (worldText === null) { const wr = await siteFetch("/msclassic/api/me/market-world", { credentials: "include" }); worldText = wr.ok ? await wr.text() : ""; }
       const wt = worldText;
@@ -26,14 +25,7 @@
       const world = /windia/i.test(wt) ? "Windia" : null;
       // ask only for the days since the hub's newest day for this item (with the overlap); the hub merges overlapping days (a newer read replaces the older); no mark: days=all
       let days = "all"; try { const m = (await MSC.marks("meowdb.com", "history")).get(String(id)); const d = MSC.pure.daysBack(m?.ts); if (d) days = String(d); } catch { /* full history */ }
-      let r = null;
-      for (let t = 0; t < 4; t++) {      // slow down and try again when meowdb says "too many requests" or has a hiccup
-        try { r = await siteFetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=${days}&interval=day&source=split`, { credentials: "include" }); }
-        catch { await nap(300000, was); continue; }
-        const slow = r.status === 429 || r.status === 503 || r.status === 403;
-        if (r.ok || (r.status < 500 && !slow)) break;
-        await nap(Math.max(5000, (MSC.PACE?.delay || 1000) * 5) * (t + 1), was);
-      }
+      const r = await siteFetch(`/msclassic/api/item-price-history?itemId=${id}&condition=clean&days=${days}&interval=day&source=split`, { credentials: "include" });
       if (!r.ok) { fullHistory.lastError = `meowdb answered HTTP ${r.status} for item ${id}`; return null; }
       const json = await r.json();
       const name = givenId ? null : (document.querySelector("h1") || {}).textContent;
@@ -43,7 +35,7 @@
       if (res && res.skipped) fullHistory.lastError = res.skipped;
       else if (res && !res.item_found) fullHistory.lastError = `item ${id} is not in the hub list`;
       return res;
-    } catch (err) { fullHistory.lastError = `item ${id}: ${err.message}`; return null; /* hub off or not signed in */ }
+    } catch (err) { if (err.blocked) throw err; fullHistory.lastError = `item ${id}: ${err.message}`; return null; /* hub off or not signed in */ }
   }
 
   // meowdb item pages you open: the card is saved to the hub (stats, requirements, icon).
@@ -52,7 +44,7 @@
     if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
     if (/msc-job=/.test(location.hash) || MSC.jobBanner) return;   // a job page: the job does the reading
     await sleep(1800);
-    await fullHistory();
+    try { await fullHistory(); } catch { return; /* blocked: nothing more is read */ }
     const mid = Number(/item-db\/(\d+)/.exec(location.pathname)?.[1]);
     if (mid && (await MSC.need("meowdb.com")).skip("cards", mid)) return;   // the hub has this card already
     try {

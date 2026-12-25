@@ -2,11 +2,11 @@
 // Per run: the news list once, each new or changed Classic World post (cash shop updates, patch notes) once, and the general posts those link to
 // (crate drop rates, the dyeable item list). Only the post's own fields go to the hub (/api/nexon/post). At most once every 3 hours, paced.
 (() => {
-  const FEED = "https://g.nexonstatic.com/maplestory/cms/v1", KEY = "msc.nexon.v2", EVERY = 3 * 3600 * 1000, GAP = 700;
+  const FEED = "https://g.nexonstatic.com/maplestory/cms/v1", KEY = "msc.nexon.v2", EVERY = 3 * 3600 * 1000, GAP = 0;   // the shared gate spaces the requests
   const MSC = globalThis.MSC, log = (lvl, m) => { try { MSC?.log?.(lvl, m); } catch { /* console not up */ } };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const hubPost = async (path, body) => { try { const r = await chrome.runtime.sendMessage({ type: "msc-hub", path, method: "POST", body }); if (r) return r; } catch { /* worker asleep */ } return { ok: false }; };
-  const getJson = async (path) => { const r = await fetch(FEED + path, { credentials: "omit", cache: "no-store" }); if (!r.ok) throw new Error(`${path} answered ${r.status}`); return r.json(); };
+  const getJson = async (path) => { const r = await MSC.siteFetch(FEED + path, { credentials: "omit", cache: "no-store" }, { cls: 2 }); if (!r.ok) throw new Error(`${path} answered ${r.status}`); return r.json(); };
   const linkedPosts = (html) => [...new Set([...String(html || "").matchAll(/general-post\/(\d+)/g)].map((m) => Number(m[1])))];
 
   let running = false;
@@ -33,7 +33,7 @@
         if (!r.ok) { failed++; continue; }
         st.seen["news-" + n.id] = n.liveDate; if (r.json?.changed) filed++;
         if (/^(sale|update)$/.test(n.category)) for (const g of linkedPosts(post.body)) if (newestSales.has(n.id) || st.seen["general-post-" + g] == null) links.add(g);
-      } catch (e) { failed++; log("warn", `nexon post ${n.id}: ${e.message}`); }
+      } catch (e) { failed++; log("warn", `nexon post ${n.id}: ${e.message}`); if (e.blocked) break; }
     }
     for (const g of [...links].filter((x) => !nd?.skip("posts", ["g", x])).slice(0, 14)) {
       try {

@@ -8,14 +8,6 @@
   } = MSC;
   // parts that load later (or only on their own site): called through MSC when they run
   const readMesoRows = (...a) => MSC.readMesoRows(...a);
-  // The page-side reader (MAIN world) hands over the data files the site itself loads (site parts listen for them); nothing is recorded or stored.
-  try {
-    const s = document.createElement("script");
-    s.src = chrome.runtime.getURL("inject.js");
-    s.dataset.mscNonce = MSC.pageChannel.nonce;   // G-6: the page reader signs its data with this (see core.js)
-    (document.documentElement || document.head).appendChild(s);
-    s.remove();
-  } catch { /* extension context gone */ }
   // ================= Jobs, passive reading and the app bridge =================
   const describe = (p) => [p.cat, p.sub, p.job && p.job !== "Any" ? p.job : "any job", p.crate].filter(Boolean).join(" · ");
   const parseMesos = (t) => {

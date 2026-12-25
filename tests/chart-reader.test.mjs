@@ -13,12 +13,12 @@ vm.runInNewContext(readFileSync(join(dir, "parse-cozy.js"), "utf8"), parse);
 const P = parse.MSCCozyParse, J = (v) => JSON.parse(JSON.stringify(v));
 
 /** Runs inject.js on a fake cozy.markets page that holds `libs` and `els`, asks for the charts and returns what it answered. */
-function ask({ libs = {}, els = {}, nonce = "abc" } = {}) {
+function ask({ libs = {}, els = {}, nonce = "0123456789abcdef0123456789abcdef" } = {}) {
   const listeners = {}, sent = [];
   class CustomEvent { constructor(name, init) { this.type = name; this.detail = init && init.detail; } }
   const document = {
-    currentScript: { dataset: { mscNonce: nonce }, removeAttribute() {} },
     addEventListener: (n, f) => { listeners[n] = f; },
+    removeEventListener: (n) => { delete listeners[n]; },
     dispatchEvent: (e) => { sent.push(e); return true; },
     querySelectorAll: (sel) => els[sel] || [],
   };
@@ -27,6 +27,7 @@ function ask({ libs = {}, els = {}, nonce = "abc" } = {}) {
     location: { hostname: "cozy.markets", href: "https://cozy.markets/items/274", pathname: "/items/274", search: "" }, performance: { now: () => 0 }, fetch: () => Promise.resolve({}) };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.runInNewContext(readFileSync(join(dir, "inject.js"), "utf8"), ctx);
+  listeners["msc-hs"]({ detail: nonce });   // core.js hands the secret over
   const before = sent.length;
   assert.equal(typeof listeners["msc-" + nonce + "-read"], "function", "the reader listens on the secret event name");
   listeners["msc-" + nonce + "-read"]();
@@ -97,6 +98,6 @@ test("parseCharts drops what the hub does not declare: unknown libs, bad points,
   assert.equal(many.length, 12); assert.equal(many[0].series.length, 12); assert.equal(many[0].series[0].points.length, 1500);
 });
 test("the reader answers only on the event named with the load secret", () => {
-  const r = ask({ nonce: "s3cret", libs: { Chart: { instances: { 0: { data: { labels: [1, 2], datasets: [{ label: "a", data: [1, 2] }] } } } } } });
+  const r = ask({ nonce: "f".repeat(32), libs: { Chart: { instances: { 0: { data: { labels: [1, 2], datasets: [{ label: "a", data: [1, 2] }] } } } } } });
   assert.equal(r.charts.length, 1);
 });

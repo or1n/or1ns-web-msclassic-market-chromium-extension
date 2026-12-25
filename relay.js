@@ -1,10 +1,7 @@
-// MSClassic extension: the hub relay (through background.js first, directly only as a fallback) and the file download fallback.
+// MSClassic extension: the hub relay (only through background.js, which keeps captures while the hub is off) and the file download fallback.
 (() => {
   const MSC = globalThis.MSC;
   if (!MSC) return;   // core.js stopped early (a local app page): nothing to do here
-  const {
-    HUB,
-  } = MSC;
   // parts that load later (or only on their own site): called through MSC when they run
   const log = (...a) => MSC.log(...a);
 
@@ -16,17 +13,15 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
-  // One way to reach the hub: through the extension worker first (always allowed), directly only as a fallback.
+  // One way to reach the hub: the extension worker. No direct fetch from a public page (CORS, local network access, no token, a POST could go twice);
+  // a read is asked once more when the worker was just waking.
   async function hubCall(path, method = "GET", body) {
-    try {
-      const r = await chrome.runtime.sendMessage({ type: "msc-hub", path, method, body });
-      if (r) return r;
-    } catch { /* worker asleep or messaging unavailable: try directly */ }
-    try {
-      const resp = await fetch(HUB + path, { method, headers: { "Content-Type": "application/json" }, body: body !== undefined ? JSON.stringify(body) : undefined, cache: "no-store" });
-      let json = null; try { json = await resp.json(); } catch { /* no body */ }
-      return { ok: resp.ok, status: resp.status, json };
-    } catch (e) { return { ok: false, status: 0, error: String(e) }; }
+    let error = "no answer from the extension";
+    for (let attempt = 0; attempt < (method === "GET" ? 2 : 1); attempt++) {
+      try { const r = await chrome.runtime.sendMessage({ type: "msc-hub", path, method, body }); if (r) return r; }
+      catch (e) { error = String(e); }
+    }
+    return { ok: false, status: 0, error };
   }
   async function getHub(path) {
     const r = await hubCall(path);

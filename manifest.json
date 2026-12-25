@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.40.69",
+  "version": "0.40.70",
   "description": "Reads public MapleStory market pages (cozy.markets, meso.watch, meowdb and more) into your local MSClassic hub.",
   "permissions": [
     "storage",
@@ -30,6 +30,18 @@
     },
     {
       "matches": [
+        "https://cozy.markets/*",
+        "https://meso.watch/*",
+        "https://meowdb.com/*"
+      ],
+      "js": [
+        "inject.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
         "https://cozy.markets/*"
       ],
       "js": [
@@ -53,6 +65,7 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "jobq.js",
         "panel-view.js",
         "panel-scan.js",
         "panel-hunt.js",
@@ -88,6 +101,7 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "jobq.js",
         "panel-view.js",
         "panel-scan.js",
         "panel-hunt.js",
@@ -122,6 +136,7 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "jobq.js",
         "panel-view.js",
         "panel-scan.js",
         "panel-hunt.js",
@@ -169,6 +184,7 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "jobq.js",
         "panel-view.js",
         "panel-scan.js",
         "panel-hunt.js",
@@ -202,6 +218,7 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "jobq.js",
         "panel-view.js",
         "panel-scan.js",
         "panel-hunt.js",
@@ -234,6 +251,7 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "jobq.js",
         "panel-view.js",
         "panel-scan.js",
         "panel-hunt.js",
@@ -266,6 +284,7 @@
       "js": [
         "ui.generated.js",
         "ui.sprites.generated.js",
+        "jobq.js",
         "panel-view.js",
         "panel-scan.js",
         "panel-hunt.js",
@@ -275,18 +294,6 @@
         "classicrank.js"
       ],
       "run_at": "document_idle"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "inject.js"
-      ],
-      "matches": [
-        "https://cozy.markets/*",
-        "https://meso.watch/*",
-        "https://meowdb.com/*"
-      ]
     }
   ],
   "action": {

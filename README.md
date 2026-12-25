@@ -82,7 +82,7 @@ Screenshots use public pages; personal data is covered; dark theme.
 
 - **Platform**: Manifest V3, plain JavaScript content scripts and one service worker (`background.js`). No build step, no libraries.
 - **Per-site panels**: `core.js` holds `SITE_LAYOUT`, so each site shows only its own panel and readers.
-- **Direct readers over page scraping**: the page's own JSON, feed rows or a public API are read (rate-limited: 1.2 s apart, ETag, `Retry-After` backoff) instead of page text. Each reader posts to its own hub route; no page is stored.
+- **Direct readers over page scraping**: the page's own JSON, feed rows or a public API are read instead of page text; each reader posts to its own hub route and no page is stored. Every request goes through one shared, adaptive per-site gate, and a block stops the reading.
 - **Static data is skipped, market data never**: `need.js` asks the hub what it already holds, and per-item watermarks send only rows newer than the hub's newest.
 - **Cheap background work**: one worker relays hub calls through an allow list, icons sync rarely in bulk, timers pause in hidden tabs.
 - **Security**: permissions `storage` and `alarms` plus the listed hosts only; hub calls carry a device token and pass a fixed route list; no page is stored.

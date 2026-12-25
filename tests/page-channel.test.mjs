@@ -7,14 +7,15 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "..");
+class CustomEvent { constructor(name, init) { this.type = name; this.detail = init && init.detail; } }
 function load(hostname) {
   const listeners = {};
   const window = { addEventListener() {} };
   const ctx = {
-    window, console, Array, Uint8Array, JSON, URL, Set, Object,
+    window, console, CustomEvent, Array, Uint8Array, JSON, URL, Set, Object,
     crypto: { getRandomValues: (a) => { for (let i = 0; i < a.length; i++) a[i] = (i * 37 + 11) & 255; return a; } },
     location: { hostname }, chrome: { runtime: { getManifest: () => ({ host_permissions: ["http://127.0.0.1:8770/*"], version: "1" }) } },
-    document: { documentElement: { dataset: {} }, addEventListener: (n, f) => { listeners[n] = f; } },
+    document: { documentElement: { dataset: {} }, addEventListener: (n, f) => { listeners[n] = f; }, dispatchEvent: () => true },
   };
   ctx.globalThis = ctx; window.window = window;
   try { vm.runInNewContext(readFileSync(join(dir, "core.js"), "utf8"), ctx); } catch { /* later parts need the browser; the channel is built first */ }

@@ -1,16 +1,27 @@
-// Runs in the page itself (MAIN world). Hands the extension the chart data it asks for and, on meso.watch and meowdb, the JSON the page loads itself.
-// Nothing else is watched or recorded; no cookies or headers are read.
+// Runs in the page itself (MAIN world, document_start: see manifest.json). Hands the extension the chart data it asks for and the JSON the page loads
+// itself. Nothing else is watched or recorded; no cookies or headers are read.
 (() => {
   if (window.__mscNet) return;
-  // G-6: the extension starts this file with a one-time secret on its own script tag. Everything goes out on a DOM event whose NAME holds that secret
-  // (a window.postMessage from the page is ignored). This is not a trust boundary: this file loads late, so a page script that ran first can wrap
-  // dispatchEvent and learn the name. The extension treats all data from here as untrusted.
-  const me = document.currentScript, NONCE = me && me.dataset ? me.dataset.mscNonce : "";
-  if (me && me.removeAttribute) me.removeAttribute("data-msc-nonce");
-  if (!NONCE) return;
   window.__mscNet = true;
-  const emit = (msg) => { try { document.dispatchEvent(new CustomEvent("msc-" + NONCE, { detail: JSON.stringify(msg) })); } catch { /* too large or blocked */ } };
+  // G-6: everything goes out on a DOM event whose NAME holds a secret made by core.js, handed over once before the page's scripts run (a
+  // window.postMessage from the page is ignored). Not a trust boundary: the extension treats all data from here as untrusted.
+  let NONCE = "";
+  const early = [];
+  const send = (msg) => { try { document.dispatchEvent(new CustomEvent("msc-" + NONCE, { detail: JSON.stringify(msg) })); } catch { /* too large or blocked */ } };
+  const emit = (msg) => { if (NONCE) send(msg); else if (early.length < 20) early.push(msg); };
   const abs = (u) => { try { return new URL(String(u), location.href).href; } catch { return String(u); } };
+  const onSecret = (ev) => {
+    if (NONCE || typeof ev.detail !== "string" || !/^[0-9a-f]{32}$/.test(ev.detail)) return;
+    NONCE = ev.detail;
+    document.removeEventListener("msc-hs", onSecret);
+    document.addEventListener("msc-" + NONCE + "-read", () => {
+      let charts = []; try { charts = readCharts(window, document); } catch { /* nothing readable */ }
+      emit({ kind: "data", url: location.href, json: { msc: "charts", charts } });
+    });
+    for (const m of early.splice(0)) send(m);
+  };
+  document.addEventListener("msc-hs", onSecret);
+  document.dispatchEvent(new CustomEvent("msc-ready"));
 
   // Chart reader (cozy.markets item pages): when the extension asks (a DOM event named with the same secret), the data object of every chart library on the page is read
   // (Chart.js, Highcharts, ECharts, ApexCharts, Plotly; SVG paths only when no library chart is found) and handed back as { charts: [{ lib, title, series: [{ name, points }] }] }.
@@ -87,30 +98,24 @@
     if (!found.some((c) => c.series.some(Boolean))) { try { found.push(...fromSvg(d)); } catch { /* none */ } }
     return found.map((c) => ({ ...c, series: c.series.filter(Boolean).slice(0, CAP.series) })).filter((c) => c.series.length).slice(0, CAP.charts);
   };
-  document.addEventListener("msc-" + NONCE + "-read", () => {
-    let charts = []; try { charts = readCharts(window, document); } catch { /* nothing readable */ }
-    emit({ kind: "data", url: location.href, json: { msc: "charts", charts } });
-  });
+  // What is handed over: only JSON the page asked for itself, on these paths. No extra request is made.
+  const host = location.hostname.replace(/^www[.]/, "");
+  const WANT = /(^|[.])cozy[.]markets$/.test(host) ? /^[/](api[/]items[/]\d+[/]sources|trade-api[/]history[/]items[/]\d+)$/
+    : /(^|[.])meso[.]watch$/.test(host) ? /[.]json$/
+    : /(^|[.])meowdb[.]com$/.test(host) ? /[/]msclassic[/]api[/](item-price-history|item-market-summary)/ : null;
+  if (!WANT) return;
+  const wanted = (url) => { try { return WANT.test(new URL(url).pathname); } catch { return false; } };
+  const share = (url, text) => { if (!wanted(url) || !text || text.length > 12e6) return; try { emit({ kind: "data", url, json: JSON.parse(text) }); } catch { /* not JSON */ } };
 
-  // meso.watch only: the JSON the page itself loads for you is handed to the extension (no extra request is made).
-  const MESO = /(^|\.)meso\.watch$/.test(location.hostname);
-  // meowdb: the price history and market summary JSON of an item page (the page asks for it itself; nothing extra is requested)
-  const MEOW = /(^|\.)meowdb\.com$/.test(location.hostname), MEOW_API = /[/]msclassic[/]api[/](item-price-history|item-market-summary)/;
-  const share = (url, text) => { if (!(MESO || (MEOW && MEOW_API.test(url))) || !text || text.length > 12e6) return; try { emit({ kind: "data", url, json: JSON.parse(text) }); } catch { /* not JSON */ } };
-
-  if (!MESO && !MEOW) return;   // nothing is shared on other sites: their requests stay untouched
   const realFetch = window.fetch;
   window.fetch = function (input) {
     const url = abs(typeof input === "string" ? input : input && input.url);
     return realFetch.apply(this, arguments).then((resp) => {
-      if ((MESO || MEOW_API.test(url)) && resp.ok) { try { resp.clone().text().then((t) => share(url, t)).catch(() => {}); } catch { /* ignore */ } }
+      if (resp.ok && wanted(url)) { try { resp.clone().text().then((t) => share(url, t)).catch(() => {}); } catch { /* ignore */ } }
       return resp;
     });
   };
-
-  if (!MESO) return;
-  const open = XMLHttpRequest.prototype.open;
-  const send = XMLHttpRequest.prototype.send;
+  const open = XMLHttpRequest.prototype.open, xsend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (method, url) {
     this.__mscUrl = abs(url);
     return open.apply(this, arguments);
@@ -119,6 +124,6 @@
     this.addEventListener("loadend", () => {
       if (this.status === 200 && (this.responseType === "" || this.responseType === "text")) share(this.__mscUrl, this.responseText);
     });
-    return send.apply(this, arguments);
+    return xsend.apply(this, arguments);
   };
 })();

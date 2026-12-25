@@ -1,4 +1,6 @@
-// MSClassic extension, meso.watch: the table you have open and the data the page loaded, saved to the hub (nothing is requested).
+// MSClassic extension, meso.watch: the table you have open and the data the page loaded, saved to the hub. Nothing is requested from the site: its
+// robots.txt forbids crawling /data/. The one thing requested is its
+// public /api/v1 (4 h delayed aggregates, 60 a minute, attribution required, no bulk copying), and only for the items a job asks for.
 (() => {
   const MSC = globalThis.MSC;
   if (!MSC) return;   // core.js stopped early (a local app page): nothing to do here
@@ -6,7 +8,7 @@
     PREFS_KEY, banner, clean, getKey, hideBanner, log, parseCount, parseMesos,
     parsePct, sendToHub,
   } = MSC;
-  // meso.watch: only the table you have open is read (its robots.txt forbids crawling, so nothing is requested).
+  // meso.watch: only the table you have open is read.
   // It has no item ids; the hub matches by name, so the same item gets prices from both sites.
   function readMesoRows() {
     const tbl = document.querySelector("table");
@@ -38,7 +40,7 @@
     return best;
   }
   // The per-world market list (/data/markets/<World>/list.json): the declared fields of every item go to the hub (POST /api/mesowatch/list).
-  // The page's own fetch is handed over by inject.js; if the page did not load it within 8 s, it is fetched once from the page origin.
+  // The page's own fetch is handed over by inject.js.
   const LIST_KEY = "msc.mesolist.v1", LIST_RE = /\/data\/markets\/([A-Za-z0-9_-]{1,40})\/list\.json$/;
   const numOrNull = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   const textOrNull = (v, n) => (typeof v === "string" ? v.slice(0, n) : null);
@@ -56,7 +58,7 @@
     // least an hour old; the live fields (low, high, sold, asks, last sold, shops) always; history days only from the hub's newest day minus the overlap.
     const P = MSC.pure; let pm = new Map(), hm = new Map();
     try { pm = await MSC.marks("meso.watch", "prices"); hm = await MSC.marks("meso.watch", "history"); } catch { /* no marks: send all */ }
-    const full = arr.map(listRow).filter((r) => r && r.price > 0);
+    const full = MSC.shape("meso.watch list", arr, (r) => typeof r.id === "string" && typeof r.price === "number").map(listRow).filter((r) => r && r.price > 0);
     const rows = full.map((r) => {
       const gid = String(gameIdOfRow(r)), since = P.sinceDay(hm.get(gid)?.ts);
       const hist = since ? r.history.filter((p) => p.date >= since) : r.history;
@@ -79,23 +81,13 @@
     } catch { await MSC.setKey(LIST_KEY, { at: Date.now(), world, rows: rows.length, ok: false }); return false; }
     finally { listBusy = false; }
   }
-  let listSeen = false;
-  setTimeout(async () => {
-    if (listSeen || document.hidden || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
-    const st = await getKey(LIST_KEY, null);
-    if (st && Date.now() - st.at < 30 * 60000) return;   // read less than 30 min ago
-    // the hub keeps the schedule (/api/source-state): too early there means skip; hub off means the 30 min rule above
-    const call = async (path, method, body) => { try { const r = await MSC.hubCall(path, method, body); const j = r?.json || r?.data || r; return j && typeof j === "object" ? j : null; } catch { return null; } };
+  // the hub keeps a record of when each source was last read (/api/source-state): the page's own list load is reported there
+  async function notePoll(changed) {
+    const call = async (path, method, body) => { try { const r = await MSC.hubCall(path, method, body); return r?.json || null; } catch { return null; } };
     const ss = await call("/api/source-state?source=meso.watch");
     if (ss && ss.ok_now === false) return;
-    try {
-      const inm = ss?.etag, ims = ss?.last_modified;
-      const resp = await fetch("/data/markets/Windia/list.json", { credentials: "same-origin", headers: { ...(inm ? { "If-None-Match": inm } : {}), ...(ims && !inm ? { "If-Modified-Since": ims } : {}) } });
-      const ra = Number(resp.headers.get("retry-after"));
-      if (resp.ok) { listSeen = true; if ((await fileList("Windia", await resp.json())) === false) return; }   // not taken: the ETag is not reported, so the list is read again
-      await call("/api/source-state", "POST", { source: "meso.watch", status: resp.status, etag: resp.headers.get("etag") || undefined, last_modified: resp.headers.get("last-modified") || undefined, changed: resp.ok, retry_after_s: Number.isFinite(ra) && ra > 0 ? ra : undefined });
-    } catch { /* site off: the page's own load is used next time */ }
-  }, 8000);
+    await call("/api/source-state", "POST", { source: "meso.watch", status: 200, changed });
+  }
 
   const mesoSeen = new Set();
   const recentAt = new Map();  // world -> when the recent feed was last sent
@@ -104,7 +96,7 @@
     if (e.source !== window || !e.data || !e.data.__mscdata || !/(^|\.)meso\.watch$/.test(location.hostname)) return;
     if ((await getKey(PREFS_KEY, {})).autoSave === false) return;
     const lm = (() => { try { return LIST_RE.exec(new URL(e.data.url).pathname); } catch { return null; } })();
-    if (lm) { listSeen = true; await fileList(lm[1], e.data.json); }
+    if (lm) { const filed = await fileList(lm[1], e.data.json); if (filed !== false) await notePoll(!!filed); }
     // an item's live listings (live-item/<world>/<type>:<game id>.json, the page re-reads it every few seconds): filed as one scan of listings, only when the rows changed
     // the world-wide recent listings (fresh/<world>.recent.json: { generated_at, rows: [{ id: "basil:<game id>", ... }] }): one batch to the hub, at most every 5 minutes
     const recent = (() => { try { return /\/fresh\/([^/]+)\.recent\.json$/i.exec(decodeURIComponent(new URL(e.data.url).pathname)); } catch { return null; } })();
@@ -158,8 +150,62 @@
     } catch { /* hub off */ }
   });
 
+  // ---- the app job, through the public API ----
+  const ATTRIBUTION = "MesoWatch, 4-hour delayed aggregate: https://meso.watch";
+  const PER_RUN = 100, FRESH_MS = 4 * 3600000, SLUG_KEY = "msc.meso.slugs.v1", WEEK = 7 * 86400000;
+  const slugOf = (name) => String(name || "").toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const apiGet = async (path) => {
+    const r = await MSC.siteFetch(path, { credentials: "omit" }, { cls: 1, expectJson: true });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`meso.watch API: HTTP ${r.status}`);
+    return r.json();
+  };
+  /** The declared fields of GET /api/v1/item/:slug, only when it is the item asked for (its id carries the game id). */
+  function apiItem(json, gameId) {
+    const m = json?.market;
+    if (!m || gameIdOfRow({ id: String(json.id || "") }) !== gameId || !(numOrNull(m.typical) > 0)) return null;
+    const at = Date.parse(m.snapshotAt);
+    return { usual: Math.round(m.typical), trend: numOrNull(m.trend7d), captured_at: Number.isFinite(at) ? new Date(at).toISOString() : null, url: /^https:\/\/meso\.watch\//.test(json.url) ? json.url : "https://meso.watch/" };
+  }
+  /** slug: known, else from the name, else the site's search (exact name). undefined = the API has no such item. */
+  async function findItem(gameId, name, known) {
+    const guess = known || slugOf(name), first = guess && apiItem(await apiGet("/api/v1/item/" + encodeURIComponent(guess)), gameId);
+    if (first) return { ...first, slug: guess };
+    const found = await apiGet(`/api/v1/search?q=${encodeURIComponent(name)}&locale=en`);
+    const hit = (found?.results || []).find((r) => r.type === "item" && typeof r.slug === "string" && clean(r.name).toLowerCase() === clean(name).toLowerCase() && r.slug !== guess);
+    const second = hit && apiItem(await apiGet("/api/v1/item/" + encodeURIComponent(hit.slug)), gameId);
+    return second ? { ...second, slug: hit.slug } : undefined;
+  }
+  async function mesoApiScan(gameIds, { progress, checkpoint, tracker }) {
+    const hub = await MSC.getHub("/api/items?fields=id,name,game_id&all=1&limit=20000");
+    const byGame = new Map((hub?.items || []).filter((i) => i.game_id != null).map((i) => [Number(i.game_id), i]));
+    let marks = new Map(); try { marks = await MSC.marks("meso.watch", "prices"); } catch { /* none: all are due */ }
+    const slugs = (await getKey(SLUG_KEY, {})) || {};
+    // due: the hub knows the item, its meso.watch price is older than the API's own delay, and the API did not lack it this week
+    const due = tracker.todo(gameIds).filter((g) => byGame.has(g) && !(Date.now() - Date.parse(marks.get(String(g))?.ts) < FRESH_MS) && !(Date.now() - (slugs[g]?.missing || 0) < WEEK));
+    const run = (await MSC.needOrder("meso.watch", due, (g) => byGame.get(g).id)).slice(0, PER_RUN), failed = [];
+    let n = 0, ok = 0;
+    for (const g of run) {
+      if (await checkpoint()) break;
+      const item = byGame.get(g);
+      try {
+        const got = await findItem(g, item.name, slugs[g]?.slug);
+        if (got && Date.parse(got.captured_at) <= Date.parse(marks.get(String(g))?.ts)) { MSC.polled("meso.watch", "prices", item.id); slugs[g] = { slug: got.slug }; ok++; }   // the same snapshot the hub has
+        else if (got) {
+          await sendToHub("/api/price-points", { source: "meso.watch", captured_at: got.captured_at || new Date().toISOString(), context: { url: got.url, attribution: ATTRIBUTION, complete: false }, points: [{ id: item.id, name: item.name, usual: got.usual, sold: null, trend: got.trend, last_seen: null }] });
+          slugs[g] = { slug: got.slug }; ok++;
+        } else { slugs[g] = { missing: Date.now() }; failed.push(g); }
+        await tracker.mark(g);
+      } catch (e) { if (e.blocked) { await MSC.setKey(SLUG_KEY, slugs); await tracker.commit(); throw e; } failed.push(g); }
+      progress(`meso.watch ${++n} of ${run.length} · source: ${ATTRIBUTION}`);
+    }
+    await MSC.setKey(SLUG_KEY, slugs); await tracker.commit();
+    return { count: ok, asked: gameIds.length, not_due: gameIds.length - due.length, left_for_next_run: due.length - run.length, failed: failed.slice(0, 30), attribution: ATTRIBUTION };
+  }
+
   // what the other parts use
   Object.defineProperties(MSC, {
     readMesoRows: { get: () => readMesoRows, enumerable: true },
+    mesoApiScan: { get: () => mesoApiScan, enumerable: true },
   });
 })();

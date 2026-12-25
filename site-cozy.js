@@ -31,7 +31,7 @@
       let json;
       try { json = await getJson(`/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`); }
       catch (e) { if (page > 1 && MSC.ctl.stopped) { partial = true; break; } throw e; }
-      for (const r of json.rows || []) rows.push(toRow(r));
+      for (const r of MSC.shape("cozy.markets listings", json.rows, (x) => Number.isFinite(x.unit_price ?? x.price))) rows.push(toRow(r));
       pages = Math.min(json.pages || 1, maxPages);
       page++;
     } while (page <= pages);
@@ -43,8 +43,17 @@
 
   // Market history for one item, from the site's own data: today's market numbers (listed, sold, medians, volume) and the sales of the last
   // 7 days with who sold, shop name, channel, room and price. Saved to the hub (one row per sale, never twice), so every item builds a history.
-  async function captureHistory(id, onStatus = () => {}) {
-    const d = await getJson(`/api/items/${id}`);
+  async function captureHistory(hubId, onStatus = () => {}) {
+    // the hub's own numbers (5,000,000 and up) are no cozy.markets page: asking for one only answers 404
+    let id = await cozyRef(hubId), d = null;
+    if (!id) return 0;
+    try { d = await getJson(`/api/items/${id}`); }
+    catch (e) {
+      if (!/HTTP 404/.test(e.message)) throw e;
+      const alt = await cozyIdFor(hubId);
+      if (!alt || alt === id) { if (alt !== undefined) await cozyMissed(hubId); return 0; }
+      id = alt; d = await getJson(`/api/items/${id}`);
+    }
     const P = MSC.pure;
     let smark = null, salemark = null;
     try { smark = (await MSC.marks("cozy.markets", "snapshots")).get(String(id)); salemark = (await MSC.marks("cozy.markets", "sales")).get(String(id)); } catch { /* no marks: read and send everything */ }
@@ -60,8 +69,25 @@
       if (page >= (j.pages || 1)) break;
     }
     rows = P.rowsSince(rows, salemark, { tsOf: (r) => r.sold_at, sigOf: (r) => P.rowSig(r.sold_at, r.price, r.shop, r.channel, r.room) });   // only sales newer than the hub's newest; the hub drops repeats
-    if (rows.length) await sendToHub("/api/sales", { item_id: id, rows });
+    if (rows.length) await sendToHub("/api/sales", { item_id: id, rows }); else MSC.polled?.("cozy.markets", "sales", id);
     return rows.length;
+  }
+
+  // Items cozy.markets does not have, remembered for a week: they are not asked for again and spend none of the rate budget.
+  const MISSING_KEY = "msc.cozy.missing.v1", MISSING_MS = 7 * 86400000;
+  const missingList = async () => (await MSC.getKey(MISSING_KEY, {})) || {};
+  async function cozyMissed(id) {
+    const all = Object.entries(await missingList()).filter(([, at]) => Date.now() - at < MISSING_MS).slice(-2000);
+    await MSC.setKey(MISSING_KEY, { ...Object.fromEntries(all), [id]: Date.now() });
+    log("warn", `item ${id} is not on ${location.hostname}: not asked again for a week`);
+  }
+  /** The site's id to ask with, or null when the site has no such item. */
+  async function cozyRef(id) {
+    if (Date.now() - ((await missingList())[id] || 0) < MISSING_MS) return null;
+    if (id < 5000000) return id;
+    const cid = await cozyIdFor(id);
+    if (cid === null) await cozyMissed(id);   // undefined: could not tell (hub off, stopped, search failed)
+    return cid || null;
   }
 
   // An item the hub has no cozy.markets id for (its own number, 5,000,000 and up, or a page that answered 404): find it with the
@@ -69,18 +95,19 @@
   const normName = (t) => String(t || "").toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
   async function cozyIdFor(hubId) {
     let it = null;
-    try { it = (await getHub(`/api/items/${hubId}`))?.item; } catch { /* hub off */ }
+    try { it = (await getHub(`/api/items/${hubId}`))?.item; } catch { return undefined; /* hub off */ }
     return it?.name ? findByName(it.name, it.site_category, hubId) : null;
   }
   // The site's id for an item name (exact match, any category, the given one first); hubId: the hub's item to move to it.
   async function findByName(name, firstCat, hubId = null) {
     const want = normName(name), it = { site_category: firstCat };
+    let unsure = false;
     // the search needs a category: the one the hub knows first, then every other one
     for (const cat of [...new Set([it.site_category, "Equip", "Use", "Etc", "Setup", "Cash"].filter((c) => ["Equip", "Use", "Etc", "Setup", "Cash"].includes(c)))]) {
-      if (await checkpoint()) return null;
+      if (await checkpoint()) return undefined;
       const q = new URLSearchParams({ cat, q: name, size: "100" });
       let rows = [];
-      try { rows = (await getJson(`/api/items?${q}`)).rows || []; } catch { continue; }
+      try { rows = (await getJson(`/api/items?${q}`)).rows || []; } catch (e) { if (e.blocked) throw e; unsure = true; continue; }
       const hit = rows.find((r) => normName(r.name) === want);
       if (hit) {
         log("ok", `found "${name}" on ${location.hostname} with its search: id ${hit.id} (hub had ${hubId})`);
@@ -89,7 +116,7 @@
       }
     }
     log("warn", `"${name}"${hubId ? ` (hub ${hubId})` : ""} is not on ${location.hostname}: its search has no item with that exact name`);
-    return null;
+    return unsure ? undefined : null;
   }
   // The site's own item list (the same data its list page shows): every page of a filter such as cat=Equip&job=Any&sub=Earring.
   // Each row: id, name, lvl (level), fm (usual price), low, median, count (listed), sold, last_at, trend7, sub, job, cat.
@@ -129,12 +156,11 @@
   // ds: "prices" | "sales" | "places". force is accepted for old callers.
   async function cozyPlan(ds, ids) { return { todo: ids, skipped: 0 }; }
 
-  // Background reader of the site's public item list JSON (the owner allowed polling it): newest-changed items first, at most one request per 1.2 s,
-  // 429 / 503 and Retry-After honoured with backoff, If-None-Match sent when an ETag is known, stops at the first page with nothing newer than the last run,
+  // Background reader of the site's public item list JSON (the owner allowed polling it): newest-changed items first, through the shared gate at the
+  // lowest priority and at least 1.2 s apart, If-None-Match sent when an ETag is known, stops at the first page with nothing newer than the last run,
   // and runs at most every 30 minutes. Rows are filed through /api/price-points (usual price, listed, sold, trend, last seen), grouped by category and sub category.
-  const POLL_KEY = "msc.cozy.poll.v1", POLL_GAP_MS = 1200, POLL_EVERY_MS = 30 * 60000, POLL_MAX_PAGES = 80, POLL_MAX_429 = 3;
+  const POLL_KEY = "msc.cozy.poll.v1", POLL_GAP_MS = 1200, POLL_EVERY_MS = 30 * 60000, POLL_MAX_PAGES = 80;
   const pollSleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const retryMs = (resp, fallback) => { const v = resp.headers.get("retry-after"); if (!v) return fallback; const s = Number(v); const ms = Number.isFinite(s) ? s * 1000 : Date.parse(v) - Date.now(); return Math.min(Math.max(Number.isFinite(ms) ? ms : fallback, 1000), 300000); };
   // The hub keeps the per-source schedule (/api/source-state): it says WHEN the next read may start and how often it pays off. It never changes what a read fetches.
   // Hub off: the fixed cadence, backoff and 1.2 s gap above are the fallback.
   const SRC = "cozy.markets";
@@ -154,22 +180,18 @@
     try {
       for (let page = 1; page <= POLL_MAX_PAGES; page++) {
         const url = `/api/items?page=${page}&size=100&sort=last_at&dir=desc`;
-        let resp = null, wait = POLL_GAP_MS;
-        for (let tries = 0; tries <= POLL_MAX_429; tries++) {
-          const inm = st.etags[url] || (page === 1 ? ss?.etag : null), ims = page === 1 ? ss?.last_modified : null;
-          resp = await fetch(url, { credentials: "same-origin", headers: { ...(inm ? { "If-None-Match": inm } : {}), ...(ims && !inm ? { "If-Modified-Since": ims } : {}) } });
-          if (page === 1) { firstStatus = resp.status; firstEtag = resp.headers.get("etag"); firstModified = resp.headers.get("last-modified"); }
-          if (resp.status !== 429 && resp.status !== 503) break;
-          hits++; wait = retryMs(resp, Math.min(10000 * 2 ** tries, 300000)); if (resp.headers.get("retry-after")) retryAfterS = Math.round(wait / 1000);
-          log("warn", `cozy.markets list: ${resp.status}, waiting ${Math.round(wait / 1000)} s (Retry-After honoured)`);
-          if (tries === POLL_MAX_429) { st.backoffUntil = Date.now() + Math.max(wait, 15 * 60000); throw new Error(`the site keeps answering ${resp.status}; paused for 15 min`); }
-          await pollSleep(wait);
+        const inm = st.etags[url] || (page === 1 ? ss?.etag : null), ims = page === 1 ? ss?.last_modified : null;
+        const resp = await MSC.siteFetch(url, { credentials: "same-origin", headers: { ...(inm ? { "If-None-Match": inm } : {}), ...(ims && !inm ? { "If-Modified-Since": ims } : {}) } }, { cls: 2 });
+        if (page === 1) { firstStatus = resp.status; firstEtag = resp.headers.get("etag"); firstModified = resp.headers.get("last-modified"); }
+        if (resp.status === 429 || resp.status === 503) {   // still limited after the gate's own retries: leave this run
+          hits++; retryAfterS = Math.round(globalThis.MSCPure.retryAfterS(resp.headers.get("retry-after")));
+          st.backoffUntil = Date.now() + Math.max(retryAfterS * 1000, 15 * 60000); throw new Error(`the site keeps answering ${resp.status}; paused`);
         }
         if (resp.status === 304) { notModified = true; break; }   // nothing changed since the last read of this page
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const etag = resp.headers.get("etag"); if (etag) etags[url] = etag;
         const json = await resp.json(); pages++;
-        const list = Array.isArray(json.rows) ? json.rows.filter((r) => r && Number.isInteger(r.id) && typeof r.name === "string") : [];
+        const list = MSC.shape("cozy.markets list", json.rows, (r) => Number.isInteger(r.id) && typeof r.name === "string");
         const fresh = list.filter((r) => Number.isFinite(r.last_at) && r.last_at > (st.newest || 0));   // every changed row is filed
         rows += fresh.length;
         for (const r of list) if (Number.isFinite(r.last_at) && r.last_at > newest) newest = r.last_at;
@@ -186,7 +208,7 @@
       st.newest = newest;
       Object.assign(st.etags, etags);
       for (const k of Object.keys(st.etags).slice(0, -100)) delete st.etags[k];
-    } catch (e) { error = String(e.message || e); log("warn", `cozy.markets list read stopped: ${error}`); }
+    } catch (e) { error = String(e.message || e); if (e.blocked) st.backoffUntil = Date.now() + 15 * 60000; log("warn", `cozy.markets list read stopped: ${error}`); }
     // report this poll to the hub and use the interval it measured for the next one
     const rep = await srcCall("/api/source-state", "POST", { source: SRC, status: firstStatus || (error ? 0 : 200), etag: (!error && firstEtag) || undefined, last_modified: (!error && firstModified) || undefined, changed: rows > 0 || filed > 0, retry_after_s: retryAfterS || undefined });
     st.intervalMs = rep && Number.isFinite(rep.interval_s) ? rep.interval_s * 1000 : 0;
@@ -209,6 +231,8 @@
     captureListings: { get: () => captureListings, enumerable: true },
     captureHistory: { get: () => captureHistory, enumerable: true },
     cozyIdFor: { get: () => cozyIdFor, enumerable: true },
+    cozyRef: { get: () => cozyRef, enumerable: true },
+    cozyMissed: { get: () => cozyMissed, enumerable: true },
     findByName: { get: () => findByName, enumerable: true },
     listItems: { get: () => listItems, enumerable: true },
     itemDetail: { get: () => itemDetail, enumerable: true },
