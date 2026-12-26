@@ -98,8 +98,8 @@ test("the count per window is never exceeded, a limit lowers it, and six hours f
   assert.equal(P.quotaWait(s, sent(57), now), 0);
   assert.equal(P.quotaWait(s, sent(58), now), 60000 - 58 * 100);
   const hit = P.step(P.newState("cozy.markets"), answer(429), { windows: { n60: 200, n600: 200 } }, now, half).state;
-  assert.equal(P.quotas(hit, now)[60], 170);
-  assert.equal(P.quotas(P.aged(hit, now + 7 * 3600000), now + 7 * 3600000)[60], 250);
+  assert.equal(P.quotas(hit, now)[60], 100);
+  assert.equal(P.quotas(P.aged(hit, now + 7 * 3600000), now + 7 * 3600000)[60], 100);
 });
 
 test("a state saved by the old pacer starts fresh and keeps a running cool-down", () => {
@@ -172,4 +172,10 @@ test("a day-long Retry-After is waited as said, and an answer still in flight do
   const now = Date.parse("2026-12-26T03:27:39Z"), hit = P.step(P.newState("meowdb.com"), { status: 429, retryAfter: "73941" }, { epoch: 0 }, now, () => 1);
   assert.ok(hit.wait >= 73941000 && hit.wait <= 74061000);
   assert.equal(P.step(hit.state, { status: 200 }, { epoch: 0 }, now + 1000, () => 0).cleared, null);
+});
+
+test("cozy.markets: 100 go at once, the next waits for the minute to end", () => {
+  const s = P.newState("cozy.markets"), now = 1000000, times = Array.from({ length: 100 }, (_, i) => now - 30000 + i * 100);
+  assert.equal(P.quotaWait(s, times.slice(0, 99), now), 0);
+  assert.equal(P.quotaWait(s, times, now), times[0] + 60000 - now);
 });

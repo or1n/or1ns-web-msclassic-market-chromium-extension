@@ -7,7 +7,7 @@
   const HOUR = 3600000, DAY = 24 * HOUR, FORGET = 6 * HOUR;
   // min/start: ms between requests; cap/max: requests in flight (first and highest); q: { window in seconds: requests }
   const SITES = {
-    "cozy.markets": { min: 100, start: 150, cap: 4, max: 6, q: { 10: 60, 60: 250, 600: 1400 } },   // 429s at about 300 a minute and 1800 per 10 minutes
+    "cozy.markets": { min: 100, start: 150, cap: 4, max: 6, q: { 10: 40, 60: 100, 600: 900 } },   // a batch of 100, then a pause until the minute is over: 429s at 121 and at 244 sent in a first minute, the second with an hour's wait
     "meowdb.com": { min: 250, start: 300, cap: 3, max: 4, q: { 60: 90, 600: 360 }, day: { n: 280, path: "item-price-history" } },   // history reads are counted per UTC day: locked out at about 300 on two days, at 4 a second and at 1 a second alike
     "meso.watch": { min: 250, start: 300, cap: 2, max: 2, q: { 60: 58 } },   // documented: 60 a minute
     "cdn.meowdb.com": { min: 100, start: 150, cap: 4, max: 6 },
