@@ -56,3 +56,26 @@ test("cozy.markets: the hub's own numbers are never put in the address, and a mi
   await MSC.captureHistory(4321);
   assert.equal(asked.length, m, "a 404 is not asked again");
 });
+
+test("cozy.markets: after page 1 the other pages are asked for together, and the rows keep page order", async () => {
+  let live = 0, most = 0;
+  const MSC = load("site-cozy.js", {
+    ...store(), MAX_PAGES: 5, WINDOW_SECONDS: 60, ctl: {}, checkpoint: async () => false, log() {}, step: (_n, f) => f(), sendToHub: async () => ({}),
+    need: async () => ({ skip: () => true }), shape: (_n, rows) => rows, getHub: async () => ({}), pure: {},
+    pool: async (items, size, worker) => { let i = 0; await Promise.all(Array.from({ length: size }, async () => { while (i < items.length) await worker(items[i++]); })); },
+    getJson: async (url) => {
+      const page = Number(new URL(url, "https://cozy.markets").searchParams.get("page"));
+      most = Math.max(most, ++live);
+      await new Promise((r) => setTimeout(r, (6 - page) * 3));   // later pages answer first
+      live--;
+      return { pages: 5, rows: [{ id: page, price: page }] };
+    },
+  }, "cozy.markets");
+  const list = await MSC.listItems({ cat: "Use" });
+  assert.deepEqual([...list.map((r) => r.id)], [1, 2, 3, 4, 5]);
+  assert.ok(most >= 4, `list pages in flight at once: ${most}`);
+  most = 0;
+  const rows = await MSC.captureListings(9, () => {}, 60, 5);
+  assert.deepEqual([...rows.map((r) => r.price)], [1, 2, 3, 4, 5]);
+  assert.ok(most >= 4, `listing pages in flight at once: ${most}`);
+});

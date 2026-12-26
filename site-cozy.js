@@ -22,21 +22,31 @@
       sold: row.sold === true, confirmed: row.confirmed === true,
     };
   };
+  // Page 1 says how many pages there are; the rest are asked for together. The gate still spaces the requests and caps how
+  // many are in flight, so this only stops one slow answer from holding up the next page. Answers keep page order.
+  async function readPages(url, max, onPage) {
+    const first = await getJson(url(1)), total = Math.min(first.pages || 1, max), got = [first];
+    let done = 1, partial = false, failure = null;
+    onPage(done, total);
+    if (total > 1) await MSC.pool(Array.from({ length: total - 1 }, (_, i) => i + 2), 6, async (page) => {
+      if (failure || partial) return;
+      if (await checkpoint()) { partial = true; return; }
+      try { got[page - 1] = await getJson(url(page)); onPage(++done, total); }
+      catch (e) { if (MSC.ctl.stopped) partial = true; else failure = e; }
+    });
+    if (failure) throw failure;
+    return { pages: got.filter(Boolean), partial };
+  }
   async function captureListings(id, onStatus, windowSeconds = WINDOW_SECONDS, maxPages = MAX_PAGES) {
+    // stopped before anything was read: record nothing, not an empty scan
+    if (await checkpoint()) throw new Error("stopped");
+    const read = await readPages((page) => `/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`, maxPages,
+      (n, of) => onStatus(`${id}: listings page ${n}${of > 1 ? " of " + of : ""}`));
     const rows = [];
-    let page = 1, pages = 1, partial = false;
-    do {
-      if (await checkpoint()) { if (page === 1) throw new Error("stopped"); partial = true; break; }   // stopped before anything was read: record nothing, not an empty scan
-      onStatus(`${id}: listings page ${page}${pages > 1 ? " of " + pages : ""}`);
-      let json;
-      try { json = await getJson(`/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`); }
-      catch (e) { if (page > 1 && MSC.ctl.stopped) { partial = true; break; } throw e; }
-      for (const r of MSC.shape("cozy.markets listings", json.rows, (x) => Number.isFinite(x.unit_price ?? x.price))) rows.push(toRow(r));
-      pages = Math.min(json.pages || 1, maxPages);
-      page++;
-    } while (page <= pages);
+    for (const json of read.pages) for (const r of MSC.shape("cozy.markets listings", json.rows, (x) => Number.isFinite(x.unit_price ?? x.price))) rows.push(toRow(r));
     // the listings are the item's CURRENT set (the hub stores one scan per read and treats the newest scan as what is for sale now): always sent whole.
     // Only events (sold rows, history) are sent as 'newer than the hub's newest'. A set cut by Stop is marked partial: never sent as a whole scan.
+    const partial = read.partial;
     rows.partial = partial;
     return rows;
   }
@@ -123,20 +133,14 @@
   async function listItems(params, onStatus = () => {}) {
     const out = new Map();
     let classes = null;
-    let page = 1, pages = 1, partial = false;
-    do {
-      if (await checkpoint()) { partial = true; break; }
-      const q = new URLSearchParams(params);
-      q.set("page", String(page)); q.set("size", "100");
-      let json;
-      try { json = await getJson(`/api/items?${q}`); }
-      catch (e) { if (MSC.ctl.stopped) { partial = true; break; } throw e; }
-      classes = classes || json.classes || null;
-      for (const r of json.rows || []) out.set(r.id, r);
-      pages = Math.min(json.pages || 1, 60);
-      onStatus(`List page ${page} of ${pages}: ${out.size} items`);
-      page++;
-    } while (page <= pages);
+    let partial = false;
+    const url = (page) => { const q = new URLSearchParams(params); q.set("page", String(page)); q.set("size", "100"); return `/api/items?${q}`; };
+    if (await checkpoint()) partial = true;
+    else try {
+      const read = await readPages(url, 60, (n, of) => onStatus(`List page ${n} of ${of}`));
+      partial = read.partial;
+      for (const json of read.pages) { classes = classes || json.classes || null; for (const r of json.rows || []) out.set(r.id, r); }
+    } catch (e) { if (MSC.ctl.stopped) partial = true; else throw e; }
     const arr = [...out.values()];
     arr.classes = classes;
     arr.partial = partial;
