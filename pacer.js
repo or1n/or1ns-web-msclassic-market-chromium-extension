@@ -8,7 +8,7 @@
   // min/start: ms between requests; cap/max: requests in flight (first and highest); q: { window in seconds: requests }
   const SITES = {
     "cozy.markets": { min: 100, start: 150, cap: 4, max: 6, q: { 10: 60, 60: 250, 600: 1400 } },   // 429s at about 300 a minute and 1800 per 10 minutes
-    "meowdb.com": { min: 250, start: 300, cap: 3, max: 4, q: { 60: 90, 600: 360 } },   // a 429 with an hour's wait after about 780 in 16 minutes
+    "meowdb.com": { min: 250, start: 300, cap: 3, max: 4, q: { 60: 90, 600: 360 }, day: { n: 280, path: "item-price-history" } },   // history reads are counted per UTC day: locked out at about 300 on two days, at 4 a second and at 1 a second alike
     "meso.watch": { min: 250, start: 300, cap: 2, max: 2, q: { 60: 58 } },   // documented: 60 a minute
     "cdn.meowdb.com": { min: 100, start: 150, cap: 4, max: 6 },
     "classicrank.com": { min: 800, start: 800, cap: 2, max: 2, q: { 60: 40 } },
@@ -67,6 +67,19 @@
     return wait;
   }
 
+  const utcDay = (now) => Math.floor(now / DAY);
+  /** A daily limit on one kind of request (by path): how long until one more may be sent (0: now; else until the next UTC day). */
+  function dayWait(s, path, now) {
+    const d = site(s.host).day;
+    if (!d || !String(path || "").includes(d.path) || s.day?.d !== utcDay(now) || s.day.n < d.n) return 0;
+    return (utcDay(now) + 1) * DAY + 30000 - now;
+  }
+  /** Counts one request against the daily limit (kept in the state, so a reload or restart does not forget it). */
+  function countDay(s, path, now) {
+    const d = site(s.host).day;
+    if (d && String(path || "").includes(d.path)) s.day = { d: utcDay(now), n: (s.day?.d === utcDay(now) ? s.day.n : 0) + 1 };
+  }
+
   /** The state with its age taken off: a ceiling and a lowered count are forgotten after 6 hours, a strike after a week. */
   function aged(state, now) {
     const s = { ...migrate(state, state.host) };
@@ -93,7 +106,7 @@
     s.noRun = 0;
     if (kind === "ok") {
       s.limitRun = 0;
-      if (s.open) { out.cleared = { ...s.open, cleared_at: now, waited_ms: now - s.open.hit_at }; s.history = [...s.history.slice(-(HISTORY - 1)), out.cleared]; s.open = null; }
+      if (s.open && !(s.cool - now > HOUR)) { out.cleared = { ...s.open, cleared_at: now, waited_ms: now - s.open.hit_at }; s.history = [...s.history.slice(-(HISTORY - 1)), out.cleared]; s.open = null; }
       if (s.canary > 0 && --s.canary === 0) s.cap = Math.max(s.cap, 1);
       if (now >= s.hold) {
         if (++s.capRun >= CAP_STEP && s.cap < site(s.host).max) { s.cap++; s.capRun = 0; }
@@ -129,7 +142,8 @@
       wait = Math.max(ra, base) * (1 + 0.1 * rand());
     } else {
       const b = Math.min(HOUR, 60000 * Math.pow(2, Math.min(6, s.limitRun - 1)));
-      wait = ra ? ra * (1 + 0.1 * rand()) : b / 2 + rand() * (b / 2);
+      // a long wait is the site's clock (the next day): wait that long and a little more, not a tenth more
+      wait = ra > HOUR ? ra + 30000 + rand() * 90000 : ra ? ra * (1 + 0.1 * rand()) : b / 2 + rand() * (b / 2);
       out.retry = true;
     }
     s.cool = Math.max(s.cool, now + wait); s.coolKind = block ? "block" : s.coolKind === "block" && prev.cool > now ? "block" : "limit";
@@ -154,5 +168,5 @@
     return best;
   }
 
-  globalThis.MSCPacer = { MIN_GAP, site, minGap, retryAfterMs, classify, newState, migrate, quotas, quotaWait, aged, step, windows, pickNext };
+  globalThis.MSCPacer = { MIN_GAP, site, minGap, retryAfterMs, classify, newState, migrate, quotas, quotaWait, dayWait, countDay, aged, step, windows, pickNext };
 })();

@@ -157,3 +157,19 @@ test("gate: a slow pace learned by the hub cannot stall a site, and no turn is h
   const r = await many[99];
   assert.deepEqual([r.held, r.lease], [true, undefined], "a turn further away than 20 s is answered 'ask again', not held");
 });
+
+test("meowdb history reads stop at 280 a UTC day and start again at midnight", () => {
+  const s = P.newState("meowdb.com"), now = Date.parse("2026-12-26T03:00:00Z"), path = "/msclassic/api/item-price-history?itemId=1";
+  for (let i = 0; i < 279; i++) P.countDay(s, path, now);
+  assert.equal(P.dayWait(s, path, now), 0);
+  P.countDay(s, path, now);
+  assert.equal(P.dayWait(s, path, now), Date.parse("2026-12-27T00:00:30Z") - now);
+  assert.equal(P.dayWait(s, "/msclassic/item-db/1", now), 0, "other requests are not counted");
+  assert.equal(P.dayWait(s, path, Date.parse("2026-12-27T00:01:00Z")), 0);
+});
+
+test("a day-long Retry-After is waited as said, and an answer still in flight does not end it", () => {
+  const now = Date.parse("2026-12-26T03:27:39Z"), hit = P.step(P.newState("meowdb.com"), { status: 429, retryAfter: "73941" }, { epoch: 0 }, now, () => 1);
+  assert.ok(hit.wait >= 73941000 && hit.wait <= 74061000);
+  assert.equal(P.step(hit.state, { status: 200 }, { epoch: 0 }, now + 1000, () => 0).cleared, null);
+});

@@ -152,7 +152,7 @@
     const end = Date.now() + ms, at = new Date(end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     let lastPost = 0;
     while (Date.now() < end) {
-      const left = Math.max(0, Math.ceil((end - Date.now()) / 1000)), mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, "0");
+      const left = Math.max(0, Math.ceil((end - Date.now()) / 1000)), h = Math.floor(left / 3600), mm = (h ? `${h}:` : "") + String(Math.floor(left / 60) % 60).padStart(h ? 2 : 1, "0"), ss = String(left % 60).padStart(2, "0");
       const t = `Rate limited by ${location.hostname}: ${why}. Trying again in ${mm}:${ss} (at ${at}).`;
       try { banner(`MSClassic: ${t}`, { kind: "warn" }); } catch { /* panel not ready */ }
       if (JOB_SAY && Date.now() - lastPost > 10000) { lastPost = Date.now(); try { JOB_SAY(t); } catch { /* hub off */ } }
@@ -171,7 +171,7 @@
   // It keeps the pace, the cool-downs and the record of every limit; this side only waits, retries what may be retried and stops on a block.
   let PACE = null;
   /** The answer of a blocked site: nothing more is sent, callers end what they do. */
-  const blockedError = (host, until) => { const e = new Error(`${host} blocked us: nothing is sent until ${new Date(until).toLocaleTimeString()}`); e.blocked = true; return e; };
+  const blockedError = (host, until, daily) => { const at = new Date(until).toLocaleTimeString(), e = new Error(daily ? `${host}: today's limit is used up. Run it again after ${at}; what was read is kept.` : `${host} blocked us: nothing is sent until ${at}`); e.blocked = true; return e; };
   let lastBlock = 0;
   let saidWaiting = 0;
   async function ask(msg) {
@@ -187,7 +187,7 @@
       for (;;) {
         if (ctl.stopped && !was) throw new Error("stopped");
         const g = await ask({ type: "msc-slot", host, cls, path });
-        if (g.blocked) { lastBlock = Date.now(); throw blockedError(host, g.blocked); }
+        if (g.blocked) { lastBlock = Date.now(); throw blockedError(host, g.blocked, g.daily); }
         if (g.lease) { PACE = g.pace || PACE; return g.lease; }
         if (g.held) {   // the worker already did the waiting
           if (Date.now() - saidWaiting > 60000) { saidWaiting = Date.now(); log("info", `waiting for ${host}'s turn: one request every ${Math.round((g.pace?.delay || 0) / 100) / 10} s, about ${Math.round(g.ahead / 1000)} s in line`); }

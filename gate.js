@@ -35,6 +35,8 @@
           return;
         }
         if (inFlight(host) >= capOf(host)) { timers[host] = setTimeout(() => pump(host), 500); return; }
+        for (let i = q.length - 1; i >= 0; i--) { const d = P.dayWait(s, q[i].path, t); if (d) q.splice(i, 1)[0].reply({ blocked: t + d, wait: d, daily: true, banned: true }); }
+        if (!q.length) return;
         const full = P.quotaWait(s, times[host] || [], t);   // the site's count per window is never exceeded
         if (full > HOLD_REPLY_MS) { for (const w of q.splice(0)) w.reply({ wait: full, banned: false, again: true }); return; }
         const start = Math.max(t + full, tat[host] || 0);
@@ -42,6 +44,7 @@
         const [w] = q.splice(P.pickNext(q, t), 1);
         tat[host] = t + gapOf(host) * (1 + rand() * 0.2);   // jitter only ever slows
         const list = (times[host] ||= []); list.push(t);
+        P.countDay(s, w.path, t);
         while (list.length > TIMES_MAX || (list.length && t - list[0] > 3600000)) list.shift();
         const lease = `l${t}-${++seq}`;
         leases.set(lease, { host, until: t + LEASE_MS, sentAt: t, epoch: s.epoch, gap: gapOf(host), inFlight: inFlight(host) + 1, path: w.path });
@@ -54,7 +57,11 @@
     async function slot(host, cls = 1, path = "") {
       await ready;
       const s = state(host), t = now();
+      // more than an hour off (a used-up day): say so and stop, instead of a tab waiting all night
+      if (s.cool - t > 3600000) return { blocked: s.cool, wait: s.cool - t, daily: s.coolKind !== "block", banned: true };
       if (s.cool > t) return s.coolKind === "block" ? { blocked: s.cool, wait: s.cool - t, banned: true } : { wait: s.cool - t, banned: true, again: true };
+      const day = P.dayWait(s, path, t);
+      if (day) return { blocked: t + day, wait: day, daily: true, banned: true };
       const full = P.quotaWait(s, times[host] || [], t);
       const ahead = (waiting[host]?.length || 0) * gapOf(host) + Math.max(full, (tat[host] || 0) - t, 0);
       // never hold a reply longer than the worker is sure to live: wait here (worker timers run at full speed, a hidden page's do not), then "ask again"

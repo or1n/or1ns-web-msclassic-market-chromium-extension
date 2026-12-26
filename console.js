@@ -249,10 +249,10 @@
     d.fill.parentElement.classList.toggle("fb-ind", !!busy && !m);
     if (m && kind === "info") {
       const n = Number(m[1].replace(/,/g, "")), tot = Number(m[2].replace(/,/g, "")), now = Date.now();
-      if (tot !== dockStats.total || n < dockStats.last) { dockStats.total = tot; dockStats.t0 = now; }
-      dockStats.last = n; const el = Math.max(1, now - dockStats.t0), rate = n / (el / 1000), left = rate > 0 ? ((tot - n) / rate) * 1000 : 0;
+      if (tot !== dockStats.total || n < dockStats.last) { dockStats.total = tot; dockStats.t0 = now; dockStats.n0 = n; }
+      dockStats.last = n; const el = Math.max(1, now - dockStats.t0), rate = el >= 3000 ? (n - dockStats.n0) / (el / 1000) : 0, left = rate > 0 ? ((tot - n) / rate) * 1000 : 0;
       d.prog.hidden = false; d.meta.hidden = false; d.fill.style.width = Math.min(100, (n / tot) * 100).toFixed(1) + "%";
-      d.pc.textContent = Math.round((n / tot) * 100) + "% (" + n + " of " + tot + ")"; d.sp.textContent = n > 1 ? rate.toFixed(rate < 1 ? 2 : 1) + " per s" : ""; d.eta.textContent = n > 1 && n < tot ? "about " + fmtDur(left) + " left" : n >= tot ? "done" : "";
+      d.pc.textContent = Math.round((n / tot) * 100) + "% (" + n + " of " + tot + ")"; d.sp.textContent = rate > 0 ? rate.toFixed(rate < 1 ? 2 : 1) + " per s" : ""; d.eta.textContent = rate > 0 && n < tot ? "about " + fmtDur(left) + " left" : n >= tot ? "done" : "";
     } else if (busy && kind === "info") {   // total unknown: an animated bar and the time so far
       if (!dockStats.ind || t0 !== dockStats.indT) { dockStats.ind = true; dockStats.indT = t0; } const el = Date.now() - (t0 || Date.now());
       d.prog.hidden = false; d.meta.hidden = false; d.fill.style.width = ""; d.pc.textContent = "working"; d.sp.textContent = ""; d.eta.textContent = MSC.ui?.pure ? MSC.ui.pure.fmtDuration(el) + " so far" : "";
