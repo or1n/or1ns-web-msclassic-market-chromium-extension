@@ -6,7 +6,7 @@
 
 [What it does](#what-it-does) · [Features](#features) · [How it is built](#how-it-is-built) · [Run](#run) · [Security](#security) · [Credits](#credits-and-licence)
 
-<img src="docs/screenshots/01-panel.png" width="900" alt="MSClassic Market Export">
+<img src="docs/screenshots/01-panel.png" width="320" alt="MSClassic Market Export">
 
 ## What it does
 
@@ -35,31 +35,31 @@ Screenshots use public pages; personal data is covered; dark theme.
 
 **Quick scan**
 
-<img src="docs/screenshots/03-quick-scan.png" width="900" alt="Quick scan">
+<img src="docs/screenshots/03-quick-scan.png" width="320" alt="Quick scan">
 
 **Lists**
 
-<img src="docs/screenshots/04-lists.png" width="900" alt="Lists">
+<img src="docs/screenshots/04-lists.png" width="286" alt="Lists">
 
 **Hunt**
 
-<img src="docs/screenshots/05-hunt.png" width="900" alt="Hunt">
+<img src="docs/screenshots/05-hunt.png" width="286" alt="Hunt">
 
 **Dock: progress, results and log**
 
-<img src="docs/screenshots/02-console.png" width="900" alt="Dock: progress, results and log">
+<img src="docs/screenshots/02-console.png" width="320" alt="Dock: progress, results and log">
 
 **Dock: progress, results and log**
 
-<img src="docs/screenshots/06-dock.png" width="900" alt="Dock: progress, results and log">
+<img src="docs/screenshots/06-dock.png" width="432" alt="Dock: progress, results and log">
 
 **UI scale**
 
-<img src="docs/screenshots/07-scale-100.png" width="900" alt="UI scale">
+<img src="docs/screenshots/07-scale-100.png" width="320" alt="UI scale">
 
 **UI scale**
 
-<img src="docs/screenshots/08-scale-150.png" width="900" alt="UI scale">
+<img src="docs/screenshots/08-scale-150.png" width="320" alt="UI scale">
 
 </details>
 
