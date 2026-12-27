@@ -84,9 +84,9 @@
         if (!cid) throw new Error("not on cozy.markets (its search has no item with this name)");
         try { page = await fetchItemPage(cid); }
         catch (e) { if (!/HTTP 404/.test(e.message)) throw e; const alt = await cozyIdFor(id); if (!alt || alt === cid) { if (alt !== undefined) await MSC.cozyMissed(id); throw e; } cid = alt; page = await fetchItemPage(cid); }
-        const rows = await captureListings(cid, () => {}, windowSec, Number(p.max_pages) || MAX_PAGES);
+        const rows = await captureListings(cid, () => {}, windowSec, Number(p.max_pages) || MAX_PAGES, { delta: true });
         if (rows.partial) { failed.push(id); return; }   // cut by Stop: not this item's whole set
-        items.push({ ...page, listings_window: "scan", captured_listings: rows.length, listings: rows });
+        items.push({ ...page, listings_window: "scan", captured_listings: rows.length, listings: rows, delta: rows.delta });
         scanned++; listings += rows.length;
         progress(`scanned ${++n} of ${ids.length}: ${page.item_name}`);
         await t.mark(id);

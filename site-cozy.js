@@ -37,9 +37,36 @@
     if (failure) throw failure;
     return { pages: got.filter(Boolean), partial };
   }
-  async function captureListings(id, onStatus, windowSeconds = WINDOW_SECONDS, maxPages = MAX_PAGES) {
+  /** Newest first, page by page, until a sighting older than `since`; null when that was not reached. */
+  async function readSince(id, show, windowSeconds, since, maxPages, onStatus) {
+    const rows = [];
+    for (let page = 1; page <= maxPages; page++) {
+      if (await checkpoint()) return null;
+      onStatus(`${id}: new ${show} page ${page}`);
+      const j = await getJson(`/api/items/${id}/sightings?page=${page}&size=50&sort=last_at&dir=desc&within=${windowSeconds}&show=${show}&group=1`);
+      const got = j.rows || [];
+      rows.push(...got.filter((r) => r.at * 1000 >= since));
+      if (page >= (j.pages || 1) || got.some((r) => r.at * 1000 < since)) return MSC.shape("cozy.markets listings", rows, (x) => Number.isFinite(x.unit_price ?? x.price)).map(toRow);
+    }
+    return null;
+  }
+  /** Only what changed since the hub's newest scan of this item; null when the hub wants a full read. */
+  async function captureNew(id, onStatus, windowSeconds, maxPages) {
+    let base = null;
+    try { base = await MSC.getHub(`/api/listings-base?item_id=${id}&window=${windowSeconds}`); } catch { return null; }
+    if (!base?.scan_id) return null;
+    const since = Date.parse(base.newest) - 600000;   // ten minutes of overlap
+    const rows = await readSince(id, "listed", windowSeconds, since, maxPages, onStatus), sold = rows && await readSince(id, "sold", windowSeconds, since, maxPages, onStatus);
+    if (!sold) return null;
+    rows.delta = { scan_id: base.scan_id, sold };
+    return rows;
+  }
+  /** `delta`: the caller only sends the rows to the hub, so a partial read is enough (the hub makes the set whole). */
+  async function captureListings(id, onStatus, windowSeconds = WINDOW_SECONDS, maxPages = MAX_PAGES, { delta = false } = {}) {
     // stopped before anything was read: record nothing, not an empty scan
     if (await checkpoint()) throw new Error("stopped");
+    const fresh = delta ? await captureNew(id, onStatus, windowSeconds, maxPages) : null;
+    if (fresh) return fresh;
     const read = await readPages((page) => `/api/items/${id}/sightings?page=${page}&size=50&sort=price&dir=asc&within=${windowSeconds}&show=listed&group=1`, maxPages,
       (n, of) => onStatus(`${id}: listings page ${n}${of > 1 ? " of " + of : ""}`));
     const rows = [];
