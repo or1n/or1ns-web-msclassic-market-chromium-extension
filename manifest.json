@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MSClassic Market Export",
-  "version": "0.40.81",
+  "version": "0.40.82",
   "description": "Reads public MapleStory market pages (cozy.markets, meso.watch, meowdb and more) into your local MSClassic hub.",
   "permissions": [
     "storage",
@@ -13,7 +13,8 @@
     "https://meso.watch/*",
     "https://meowdb.com/*",
     "https://cdn.meowdb.com/*",
-    "http://127.0.0.1:8770/*"
+    "http://127.0.0.1:8770/*",
+    "http://127.0.0.1/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -36,8 +37,8 @@
     },
     {
       "matches": [
-        "http://127.0.0.1:8770/*",
-        "http://localhost:8770/*"
+        "http://127.0.0.1/*",
+        "http://localhost/*"
       ],
       "js": [
         "core.js"

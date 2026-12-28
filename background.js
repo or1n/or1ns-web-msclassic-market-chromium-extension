@@ -2,9 +2,12 @@
 //  1. Auto reload: every minute, ask the hub for this extension's build number. When the files on disk change,
 //     the build changes and the extension reloads itself (Chrome does not do this for unpacked extensions).
 //  2. Keeps the build number in storage, so a reload is only triggered by a real change.
-importScripts("pacer.js", "gate.js", "outbox.js");
-// the hub's address lives in one place: manifest.json host_permissions (the MSClassic suite). Another port means editing manifest.json: it is never widened to every port
-const HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/127\.0\.0\.1:\d+\/\*$/.test(h)).slice(0, -2);
+importScripts("hub-find.js", "pacer.js", "gate.js", "outbox.js");
+// The hub's address: port 8770, or the port the user moved it to (hub-find.js). HUB follows it.
+const DEFAULT_HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/127\.0\.0\.1:\d+\/\*$/.test(h)).slice(0, -2);   // the default port lives in one place: manifest.json
+const hubFinder = globalThis.MSCHub.create({ defaultOrigin: DEFAULT_HUB, store: chrome.storage.local, fetcher: (url) => fetch(url, { cache: "no-store", signal: AbortSignal.timeout(4000) }) });
+let HUB = hubFinder.origin();
+hubFinder.ready.then(() => { HUB = hubFinder.origin(); });
 // Every site this worker reads (meowdb's CDN, skill icons) goes at the speed the extension learned for that site (hub /api/pace),
 // one request at a time per site, like the pages' own requests; each answer is reported so the pace keeps learning.
 // ---- this device's write token: every write the worker sends to the hub carries it (X-Hub-Token). The hub issues it once per browser start to this
@@ -24,7 +27,7 @@ async function hubToken(fresh = false) {
   return enrolling;
 }
 // a hub call that never answers must not outlive the worker (Chrome kills it after 30 s)
-const hubTimed = (url, opts = {}) => fetch(url, { ...opts, signal: AbortSignal.timeout(25000) });
+const hubTimed = async (url, opts = {}) => { await hubFinder.ready; return fetch(hubFinder.at(url), { ...opts, signal: AbortSignal.timeout(25000) }); };
 /** fetch to the hub: reads as they are, writes with the token (one new enrolment and one retry when the hub says 401). */
 async function hubFetch(url, opts = {}) {
   const m = String(opts.method || "GET").toUpperCase(); if (m === "GET" || m === "HEAD") return hubTimed(url, opts);
@@ -122,9 +125,9 @@ function schedule() {
 (async () => { try { if (!(await chrome.alarms.get("build-check"))) schedule(); } catch { /* the next start tries again */ } })();
 
 // After a reload the old page scripts in open tabs are cut off: reload those tabs so they run the new code at once.
-const SITES = ["https://cozy.markets/*", "https://meowdb.com/*", "https://meso.watch/*", `${HUB}/*`];
+const SITES = ["https://cozy.markets/*", "https://meowdb.com/*", "https://meso.watch/*"];
 async function refreshTabs() {
-  try { for (const t of await chrome.tabs.query({ url: SITES })) if (t.id != null && !t.discarded) chrome.tabs.reload(t.id).catch(() => {}); } catch { /* no tabs */ }
+  try { await hubFinder.ready; HUB = hubFinder.origin(); for (const t of await chrome.tabs.query({ url: [...SITES, `${HUB}/*`] })) if (t.id != null && !t.discarded) chrome.tabs.reload(t.id).catch(() => {}); } catch { /* no tabs */ }
 }
 chrome.runtime.onInstalled.addListener((d) => { schedule(); checkBuild(); badge(); if (d.reason === "update") refreshTabs(); });
 chrome.runtime.onStartup.addListener(() => { schedule(); checkBuild(); badge(); });
@@ -132,6 +135,16 @@ chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === "build-check")
 
 // The pages (cozy.markets and others) talk to the local hub THROUGH this worker: Chrome can block a public https page from
 // calling 127.0.0.1 directly (local network access), but the extension itself is allowed.
+// A page on this PC was opened: when the hub is not where it was, look there. A new hub needs a new write token.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!(fromSelf(sender) && msg && msg.type === "msc-local-page" && sender.tab)) return;
+  hubFinder.seen(String(sender.url || "")).then(async (moved) => {
+    if (!moved) return;
+    HUB = hubFinder.origin(); TOKEN = null;
+    try { await chrome.storage.session.remove("hubToken"); } catch { /* none */ }
+  }).catch(() => { /* the next page tries again */ });
+});
+
 // A finished job closes the tab it was opened in, so you land back on the page that asked for it.
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (!(fromSelf(sender) && msg && msg.type === "msc-close-tab" && sender.tab && sender.tab.id != null)) return;

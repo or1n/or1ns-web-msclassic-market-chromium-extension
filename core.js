@@ -13,6 +13,7 @@
   if (location.hostname === "127.0.0.1" || location.hostname === "localhost") {
     const version = chrome.runtime.getManifest().version;
     document.documentElement.dataset.mscExtension = version;
+    chrome.runtime.sendMessage?.({ type: "msc-local-page" })?.catch?.(() => { /* the worker is restarting */ });
     window.addEventListener("message", (e) => {
       if (e.source === window && e.origin === location.origin && e.data && e.data.type === "msc:ping") window.postMessage({ type: "msc:pong", version }, "*");
     });
@@ -42,7 +43,12 @@
     hello();
     return { nonce, accept, on: (fn) => { handlers.add(fn); } };
   })();
-  const HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/127\.0\.0\.1:\d+\/\*$/.test(h)).slice(0, -2);   // one place: manifest.json
+  // 8770, or the port the hub was found on (hub-find.js keeps it in storage)
+  const DEFAULT_HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/127\.0\.0\.1:\d+\/\*$/.test(h)).slice(0, -2);   // one place: manifest.json
+  let HUB = DEFAULT_HUB;
+  const useHubPort = (p) => { if (Number.isInteger(p) && p >= 1024 && p <= 65535) HUB = DEFAULT_HUB.replace(/\d+$/, String(p)); };
+  chrome.storage?.local?.get("hubPort")?.then((s) => useHubPort(s?.hubPort), () => {});
+  chrome.storage?.onChanged?.addListener((c, area) => { if (area === "local" && c.hubPort) useHubPort(c.hubPort.newValue); });
   const MAX_PAGES = 200;
   const DELAY_MS = 200;   // cozy.markets answered 429 at 100 ms with 4 parallel; 200 ms with 2 parallel and back-off on 429
   const WINDOW_SECONDS = 86400;
