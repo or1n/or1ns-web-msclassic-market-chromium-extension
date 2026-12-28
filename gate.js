@@ -96,7 +96,7 @@
       if (line) post("/api/ext-log", { lines: [{ t: new Date(now()).toISOString(), host: "background", step: "pacer", ...line }] });
     }
 
-    /** Sites asked in the last 30 s (the icon run stays out of their way). */
+    /** Sites asked in the last 30 s. */
     const busyHosts = () => Object.entries(times).filter(([, l]) => l.length && now() - l[l.length - 1] < 30000).map(([h]) => h);
     return { ready, slot, done, view, busyHosts, state };
   }

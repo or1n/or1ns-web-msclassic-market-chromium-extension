@@ -77,10 +77,6 @@
     // version check: is the hub's extension newer than the one running here? (Refresh checks again.)
     const checkVersion = async () => { const out = $("#verCheck"); if (!out) return; out.textContent = "checking…"; try { const h = await getHub("/api/extension/build"); const mine = chrome.runtime.getManifest().version; out.textContent = h.version === mine ? `up to date (v${mine})` : `new version v${h.version} is on the hub: reload the extension at chrome://extensions`; out.className = "meta " + (h.version === mine ? "ok" : "warn"); } catch { out.textContent = "could not reach the hub to check"; } };
     $("#verRefresh")?.addEventListener("click", checkVersion); checkVersion();
-    // icons: how many are still missing in the hub; the button fetches them all (the same as clicking the toolbar button)
-    const iconsLeftNow = async () => { try { const r = await chrome.runtime.sendMessage({ type: "msc-icons-left" }); const el = $("#iconsLeft"); if (el) el.textContent = r?.n == null ? "hub not running" : r.n ? `${r.n} icons missing${r.running ? ", fetching…" : ""}` : "all icons saved"; return r; } catch { return null; } };
-    $("#getIcons")?.addEventListener("click", async () => { try { await chrome.runtime.sendMessage({ type: "msc-get-icons" }); } catch { /* reloading */ } const t = setInterval(async () => { const r = await iconsLeftNow(); if (!r?.running) clearInterval(t); }, 3000); iconsLeftNow(); });
-    iconsLeftNow();
     // Sections: only the ones that make sense on this site, so each site shows its own clear set.
     const TABS = LAY.tabs;   // Tools live in the footer, only the ones this site has
     for (const id of ["alerts", "gaps", "card", "places"]) { const b = $("#" + id); if (b) b.hidden = !LAY.tools.includes(id); }

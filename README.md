@@ -27,7 +27,7 @@ Screenshots use public pages; personal data is covered; dark theme.
 | **Reading the sites** | Reads only the fields the hub needs; no page is stored. Works on cozy.markets, meso.watch, meowdb, kerning.gg, g2g, ClassicRank and nexon.com, each with its own panel. |
 | **Item charts** | When a cozy.markets item page holds a chart, the extension reads the chart library's own data (Chart.js, Highcharts, ECharts, ApexCharts, Plotly; SVG lines only as a last resort) in the page on its secret channel and sends the series to the hub. |
 | **UI scale** | One slider from 50 to 300 percent that applies to every surface. |
-| **Icons and updates** | The toolbar button fetches missing item icons; the extension reloads when its files change. |
+| **Updates** | The extension reloads when its files change. |
 
 ### Feature screenshots
 
@@ -71,7 +71,7 @@ The extension reaches the hub only on its default port (`shared/apps.json`); for
 - **Per-site panels**: `core.js` holds `SITE_LAYOUT`, so each site shows only its own panel and readers.
 - **Direct readers over page scraping**: the page's own JSON, feed rows or a public API are read instead of page text; each reader posts to its own hub route and no page is stored. Every request goes through one shared, adaptive per-site gate, and a block stops the reading.
 - **Static data is skipped, market data never**: `need.js` asks the hub what it already holds, and per-item watermarks send only rows newer than the hub's newest.
-- **Cheap background work**: one worker relays hub calls through an allow list, icons sync rarely in bulk, timers pause in hidden tabs.
+- **Cheap background work**: one worker relays hub calls through an allow list, timers pause in hidden tabs.
 - **Job tabs only**: pictures, fonts and video of the permitted hosts are not loaded in a tab that runs a job; normal browsing is untouched.
 - **Security**: permissions `storage`, `alarms` and `declarativeNetRequestWithHostAccess` plus the listed hosts only; hub calls carry a device token and pass a fixed route list; no page is stored.
 - **Tests**: file and load-order checks run from the hub via `node scripts/check.mjs`.

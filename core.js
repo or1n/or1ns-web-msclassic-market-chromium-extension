@@ -307,7 +307,6 @@
     { id: "meso", host: /(^|\.)meso\.watch$/, label: "meso.watch", gathers: "prices, sold lists and price history", use: "Price table and sold lists: whatever list you open is saved to the hub as you browse.",
       readers: [{ key: "msc.mesolist.v1", label: "World list reader", sum: (s) => `${s.world}: ${s.filed} of ${s.rows} items filed${s.unmatched ? ", " + s.unmatched + " not matched" : ""}` }],
       tabs: [["prices", "Prices"]], tools: ["alerts", "gaps"], logRe: /./, logOnly: false, hasPanel: true },
-    { id: "cdn", host: /(^|\.)cdn\.meowdb\.com$/, label: "cdn.meowdb.com", gathers: "item icons", use: "Item pictures only.", tabs: [], tools: [], logRe: /./, logOnly: false, hasPanel: false },
     { id: "meowdb", host: /(^|\.)meowdb\.com$/, label: "meowdb.com", gathers: "item cards, drop rates and long market history", use: "The game database: item cards, drop rates, and the full market history of crate items.",
       tabs: [["meow", "Item and crates"]], tools: ["card", "gaps"], logRe: /./, logOnly: false, hasPanel: true },
     { id: "nexon", host: /(^|\.)nexon\.com$/, label: "nexon.com/maplestory", gathers: "Classic World news, crate rates and dyeable lists", use: "Official news: cash shop updates, crate drop rates and dyeable lists, read from the site's public post feed.",

@@ -70,17 +70,10 @@ test("X1/X8: nothing else passes, and no path can climb out of an allowed route"
 
 test("X6/X7: a worker restart keeps the alarm that is there and starts no timers of its own", async () => {
   const fresh = worker(); await settle();
-  assert.deepEqual(fresh.calls.created.sort(), ["build-check", "icon-sync"]);
-  const again = worker({ alarms: { "icon-sync": { periodInMinutes: 360 }, "build-check": { periodInMinutes: 2 } } }); await settle();
+  assert.deepEqual(fresh.calls.created.sort(), ["build-check"]);
+  const again = worker({ alarms: { "build-check": { periodInMinutes: 2 } } }); await settle();
   assert.deepEqual(again.calls.created, []);
-  assert.doesNotMatch(src("background.js"), /setTimeout\((badge|syncSkillIcons)|syncMeowdbIcons\(false\), 60000/);
-});
-
-test("X7: a skill icon that failed is not asked again before its back-off ends", async () => {
-  const local = { skillFail: { 1: { n: 3, until: Date.now() + 3600000 } } };
-  const w = worker({ local, hub: (u) => (u.endsWith("/api/icons/skills-needed") ? { items: [{ id: 1, url: "https://meowdb.com/s1.png" }] } : u.includes("/api/pace") ? { pace: { delay: 1 } } : {}) });
-  await w.alarm("icon-sync");
-  assert.ok(!w.calls.fetch.some((c) => c.url === "https://meowdb.com/s1.png"));
+  assert.doesNotMatch(src("background.js"), /setTimeout\(checkBuild/);
 });
 
 test("X15: a new build waits while a scan says it is running", async () => {
@@ -185,12 +178,6 @@ test("X25: a chart item that never arrives is skipped after two tries", () => {
   assert.equal(L.nextChart([10, 11], 0, tries), 1);
   assert.equal(L.nextChart([10, 11], 1, tries), 1);
   assert.equal(L.nextChart([10, 11], 1, tries), 2);
-});
-
-test("X19: cdn.meowdb.com has no panel and the start is skipped there", () => {
-  assert.equal(core("cdn.meowdb.com").siteLayout.hasPanel, false);
-  assert.equal(core("meowdb.com").siteLayout.id, "meowdb");
-  assert.match(src("banner.js"), /!MSC\.siteLayout\.hasPanel\) return;/);
 });
 
 // ---- fetch.js: Stop ends a wait ----

@@ -144,16 +144,6 @@
     function setBusy(busy) {
       $("#scan").disabled = busy; $("#prog").classList.toggle("hidden", !busy);
     }
-    // icons the hub does not have yet are read from the site's own icon address and saved to the hub (the web apps show them)
-    async function uploadMissingIcons(ids) {
-      try {
-        const missing = new Set((await MSC.need("cozy.markets")).list("icons").map((e) => e[0]));
-        for (const id of ids.filter((x) => missing.has(x))) {
-          if (MSC.ctl.stopped) break;
-          try { await MSC.uploadIcon(id); } catch { /* an icon is optional */ }
-        }
-      } catch { /* hub off */ }
-    }
     let scanning = false;
     // the same one runner per site as the app jobs (jobq.js): a scan here waits for a job in another tab
     const runScan = (ids) => MSC.withSiteLock(location.hostname, () => scanNow(ids), () => status("Waiting for the scan or job in another tab.", "warn"));
@@ -204,7 +194,6 @@
           status(res.queued ? `Hub not reached: ${out.length} item(s), ${listings} listings are kept and sent when it runs.` : `Saved to the hub: ${out.length} item(s), ${listings} listings (${res.saved.length} files).`, res.queued ? "warn" : "ok");
           let sold = 0;
           if (!halted) {
-            await uploadMissingIcons(out.map((o) => o.item_id).filter(Boolean));
             for (const o of out) { if (MSC.ctl.stopped) break; try { status(`History: ${o.item_name}`); sold += await captureHistory(o.item_id); } catch { /* history is optional */ } }
           }
           status(`${why}Saved to the hub: ${out.length} item(s), ${listings} listings, ${sold} sales seen.`, why ? "warn" : "ok");

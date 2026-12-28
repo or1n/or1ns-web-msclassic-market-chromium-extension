@@ -41,7 +41,7 @@
     } catch (err) { if (err.blocked) throw err; fullHistory.lastError = `item ${id}: ${err.message}`; MSC.log?.("warn", fullHistory.lastError); return null; /* hub off or not signed in */ }
   }
 
-  // meowdb item pages you open: the card is saved to the hub (stats, requirements, icon).
+  // meowdb item pages you open: the card is saved to the hub (stats, requirements).
   async function autoCard() {
     if (!/meowdb\.com$/.test(location.hostname) || !/\/item-db\/\d+/.test(location.pathname)) return;
     if ((await getKey(PREFS_KEY, {})).autoSave === false) return;

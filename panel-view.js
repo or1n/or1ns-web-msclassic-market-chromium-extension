@@ -110,7 +110,7 @@
     .hidden, [hidden] { display:none !important; }
     .empty { color:var(--muted); padding:calc(12 * var(--u)); text-align:center; }
     .item:has(input[type=checkbox]:checked) { background:color-mix(in srgb, var(--accent) 12%, transparent); box-shadow:inset calc(3 * var(--u)) 0 var(--accent); }
-    button:disabled { opacity:.5; cursor:not-allowed; } button[aria-pressed=true], .seg2 button[aria-selected=true] { border-color:var(--accent); color:var(--accent); } .star.on { color:var(--accent); }
+    button:disabled { opacity:.5; cursor:not-allowed; } button[aria-pressed=true], .seg2 button[aria-selected=true]:not(.on) { border-color:var(--accent); color:var(--accent); } .star.on { color:var(--accent); }
     .tabsub { margin:0 0 calc(2 * var(--u)); }
     @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
     ${MSC.ui?.css || ""}
@@ -120,7 +120,7 @@
       <div class="panel ${prefs.theme}${prefs.mini ? " mini" : ""}" style="--scale:${MSC.uiScale.get()}" data-dir="left" data-open="false">
         <div class="main">
         <header>
-          <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small> <small id="verCheck" class="meta"></small> <button id="verRefresh" class="mini" type="button" title="Check the hub's version again">Refresh</button> <button id="getIcons" class="mini" type="button" title="Save every missing skill and item icon in the hub now">Get icons</button> <small id="iconsLeft" class="meta"></small></div>
+          <div class="brand"><h1>MSClassic Market</h1><small id="ver"></small> <small id="verCheck" class="meta"></small> <button id="verRefresh" class="mini" type="button" title="Check the hub's version again">Refresh</button></div>
           <button id="theme" title="Theme: match browser, dark or light" aria-label="Change theme">◐</button>
           <span class="sz" id="szMount" title="Size of everything the extension draws"></span>
           <button id="min" title="Minimise" aria-label="Minimise panel">–</button>

@@ -135,7 +135,7 @@
         }).finally(() => t.commit());
         result = { count: ids.length - failed.length, sales, failed: failed.slice(0, 50), rate_limited: rateLimit.hits };
       } else if (job.kind === "equip-db") {
-        // Every equipment item up to a level, per sub category (Claw, Hat, ...): prices, base stats with ranges, icons.
+        // Every equipment item up to a level, per sub category (Claw, Hat, ...): prices, base stats with ranges.
         // Options (hub Data page or the panel): subs, jobs, min_level, max_level, resume (default on: a retried job carries on from its checkpoint),
         // only_missing (read the item details only of items the hub has no stats for yet).
         const subs = p.subs && p.subs.length ? p.subs : ["Claw", "Gloves", "Cape", "Earring", "Hat", "Top", "Bottom", "Overall", "Shoes"];
@@ -171,13 +171,6 @@
           if (n % 25 === 0) save({ details_from: Math.max(0, n - 4) });   // four ran at once: redo the last four
         });
         if (!ctl.stopped) await save({ details_from: ids.length });
-        if (!ctl.stopped) try {
-          const missing = new Set((await MSC.need("cozy.markets")).list("icons").map((e) => e[0]));   // game-file icons are never fetched
-          for (const id of ids.filter((i) => missing.has(i))) {
-            if (ctl.stopped) break;
-            try { await MSC.uploadIcon(id); } catch { /* icon is optional */ }
-          }
-        } catch { /* icons optional */ }
         result = { count: ids.length, subs, jobs, max_level: maxLevel, min_level: minLevel, only_missing: !!p.only_missing, resumed_lists: listsDone.size };
       } else if (job.kind === "nx-snapshot") {
         // The Cash shop in one pass (every page of the site's list): usual prices to the hub, then today's NX Ledger snapshot from them.
@@ -229,7 +222,7 @@
         if (location.hostname !== "meso.watch") throw new Error("open this job on meso.watch");
         result = await MSC.mesoApiScan((p.game_ids || []).map(Number).filter(Boolean), { progress, checkpoint, tracker: MSC.tracker({ state: job.state, every: 10, save: (c) => postJob(job.id, { checkpoint: c }) }) });
       } else if (job.kind === "card-scan") {
-        // The item card (category, type, level, class, game id, icon) of many items from meowdb: the page's own HTML, one at a time, 3 at once.
+        // The item card (category, type, level, class, game id) of many items from meowdb: the page's own HTML, one at a time, 3 at once.
         if (location.hostname !== "meowdb.com") throw new Error("open this job on meowdb.com");
         const nd = await MSC.need("meowdb.com");   // cards the hub already has are not read again (p.force = read them anyway)
         const mids = (p.meowdb_ids || []).map(Number).filter((m) => m && (p.force || !nd.skip("cards", m)));

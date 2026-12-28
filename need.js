@@ -2,7 +2,7 @@
 // MARKET DATA (prices, listings, sold, sales, averages, snapshots, price history, megaphone rows, meso rates, worn amounts) is ALWAYS read when it is on the page
 // or being scanned. Nothing is skipped. The hub gives a watermark per item (MSC.marks: newest time + newest row signature) so only NEWER rows are sent;
 // average-type prices (average, usual, median, p25/p75, trend) are sent only when the hub's newest one is at least AVG_REFRESH_S old. The hub drops exact repeats.
-// STATIC data (meowdb cards, icons, item places, saved nexon posts) still uses MSC.need(site): n.skip(ds, id) is true only for a static id the hub already holds;
+// STATIC data (meowdb cards, item places, saved nexon posts) still uses MSC.need(site): n.skip(ds, id) is true only for a static id the hub already holds;
 // market datasets have no fresh list, so n.skip is false for them.  n.have(ds) -> [count, newest]   n.line() -> "hub has X, still needs Y"
 // The pure helpers (no browser, no storage) are on globalThis.MSCPure so node tests can run them.
 (() => {

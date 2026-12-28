@@ -21,14 +21,6 @@
     say(true); const t = setInterval(() => say(true), 30000);
     return () => { clearInterval(t); say(false); };
   }
-  // The site's own icon of an item, to the hub (siteFetch waits for its turn itself).
-  async function uploadIcon(id) {
-    const r = await siteFetch(`/api/icons/${id}.png`, { credentials: "same-origin" });
-    if (!r.ok) return;
-    const blob = await r.blob();
-    const data = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
-    await sendToHub(`/api/icons/${id}`, { data_base64: data, source_url: `https://cozy.markets/api/icons/${id}.png` });
-  }
   // A scan goes to the hub in parts below the relay's 8 MB cap.
   async function sendIngest(payload) {
     const all = { saved: [], failed: [], skipped: [], duplicate: [], queued: false };   // the hub's per-item answer
@@ -269,7 +261,6 @@
     siteFetch: { get: () => siteFetch, enumerable: true },
     nap: { get: () => nap, enumerable: true },
     holdReload: { get: () => holdReload, enumerable: true },
-    uploadIcon: { get: () => uploadIcon, enumerable: true },
     sendIngest: { get: () => sendIngest, enumerable: true },
     gate: { get: () => gate, enumerable: true },
     getJson: { get: () => getJson, enumerable: true },

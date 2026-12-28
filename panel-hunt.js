@@ -13,7 +13,7 @@
     // Uses the same data the site's list and item pages use, one request at a time at least 100 ms apart (4 items in flight).
     // The site's own filters are used to build the lists: sub (type), job (Thief / Any), lvl (10-level bracket) and q (name),
     // so it reads exactly what the page shows for https://cozy.markets/items?cat=Equip&sub=Bottom&job=Thief&lvl=30&q=Emerald.
-    // Everything read is saved to the hub (listings with stats and listing time, item levels, base stats, ranges, icons),
+    // Everything read is saved to the hub (listings with stats and listing time, item levels, base stats, ranges),
     // so every app can use it, and the numbers above can be changed and applied to the saved scan without scanning again.
     let hunt = null; // { items: [{ id, name, lvl, sub, rows }], windowSec, scannedAt, params }
     const hs = (t, k) => { $("#hStatus").textContent = t; $("#hStatus").className = "status " + (k || ""); };
@@ -227,7 +227,7 @@
           { const inf = P.progressInfo({ done, total: items.length, startedAt: hT0 }); hs(`${P.backendLabel({ action: "Reading the listings of", count: items.length, noun: "items from cozy.markets" })}: ${row.name}\n${P.progressText(inf)}`); MSC.ui.progress(hJob, { done, total: items.length, label: `Hunt: reading listings, ${row.name}` }); }
         });
 
-        // 3) save everything to the hub: scans (all listings), price points (the list's usual prices), item data, icons
+        // 3) save everything to the hub: scans (all listings), price points (the list's usual prices), item data
         const stamp = new Date().toISOString();
         const label = windowSec >= 86400 ? `${windowSec / 3600} hours` : windowSec >= 3600 ? `${windowSec / 3600} hour${windowSec === 3600 ? "" : "s"}` : `${windowSec / 60} min`;
         let saved = "saved to the hub";
@@ -255,12 +255,6 @@
             try { const d = await itemDetail(h.id); await sendToHub("/api/item-detail", d); seen[h.id] = Date.now(); } catch { /* next scan retries */ }
           });
           await setKey("msc.detail.v1", seen);
-          // icons the hub does not have yet
-          const missing = new Set((await MSC.need("cozy.markets")).list("icons").map((e) => e[0]));
-          for (const h of hunt.items.filter((x) => missing.has(x.id))) {
-            if (MSC.ctl.stopped) break;
-            try { await MSC.uploadIcon(h.id); } catch { /* icon is optional */ }
-          }
         } catch (hubErr) { saved = `hub not reachable, not saved (${hubErr.message})`; }
         // the catalogue list in this panel learns the scanned items too
         for (const h of hunt.items.filter((x) => !x.partial)) {
