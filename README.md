@@ -74,6 +74,20 @@ Screenshots use public pages; personal data is covered; dark theme.
 - **Security**: permissions `storage`, `alarms` and `declarativeNetRequestWithHostAccess` plus the listed hosts only; hub calls carry a device token and pass a fixed route list; no page is stored.
 - **Tests**: file and load-order checks run from the hub via `node scripts/check.mjs`.
 
+### Shared helpers per site
+
+What each site part takes from the shared parts (`core.js`, `fetch.js` and the rest of the `MSC` namespace; `ids.js` reads kerning.gg's item index).
+
+| Site | Parts | Helpers used |
+| --- | --- | --- |
+| cozy.markets | `site-cozy.js`, `cozy-pages.js` | `MAX_PAGES`, `WINDOW_SECONDS`, `checkpoint`, `ctl`, `getHub`, `getJson`, `getKey`, `hubCall`, `jobBanner`, `log`, `marks`, `need`, `needForget`, `pageChannel`, `polled`, `pool`, `pure`, `sendToHub`, `setKey`, `shape`, `siteFetch`, `step`, `toPoint` |
+| meowdb | `site-meowdb.js` | `PREFS_KEY`, `banner`, `checkpoint`, `ctl`, `getKey`, `hideBanner`, `holdReload`, `hubCall`, `jobBanner`, `log`, `marks`, `need`, `pageChannel`, `pure`, `sendToHub`, `siteFetch`, `sleep`, `statusBar` |
+| meso.watch | `site-mesowatch.js` | `PREFS_KEY`, `banner`, `clean`, `getHub`, `getKey`, `hideBanner`, `hubCall`, `log`, `marks`, `needForget`, `needOrder`, `pageChannel`, `parseCount`, `parseMesos`, `parsePct`, `polled`, `pure`, `sendToHub`, `setKey`, `shape`, `siteFetch` |
+| kerning.gg | `kerning.js`, `ids.js` | `siteFetch` |
+| g2g | `g2g.js` | none |
+| ClassicRank | `classicrank.js` | `siteFetch` |
+| nexon.com | `nexon.js` | `siteFetch` |
+
 ## Run
 
 1. Start the hub.
