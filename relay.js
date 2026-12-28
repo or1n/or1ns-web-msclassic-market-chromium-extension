@@ -25,7 +25,7 @@
   }
   async function getHub(path) {
     const r = await hubCall(path);
-    if (!r.ok) { log("error", `hub GET ${path} failed (${r.status || r.error || "no answer"}): is the hub running on 8770?`); throw new Error(`hub answered HTTP ${r.status}`); }
+    if (!r.ok) { log("error", `hub GET ${path} failed (${r.status || r.error || "no answer"}): is the hub running, on the port in manifest.json?`); throw new Error(`hub answered HTTP ${r.status}`); }
     return r.json;
   }
   async function sendToHub(path, body) {

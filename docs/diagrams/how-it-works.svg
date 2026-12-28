@@ -20,7 +20,7 @@
 <text x="340" y="173" fill="#8b949e" font-size="12">what do you still need?</text>
 <rect x="328" y="234" width="179" height="60" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/>
 <text x="340" y="257" fill="#f0f6fc" font-size="13.5" font-weight="700">POST to hub</text>
-<text x="340" y="279" fill="#8b949e" font-size="12">127.0.0.1:8770 only</text>
+<text x="340" y="279" fill="#8b949e" font-size="12">localhost only</text>
 <rect x="616.44" y="128" width="219" height="60" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.6"/>
 <text x="628.44" y="151" fill="#f0f6fc" font-size="13.5" font-weight="700">Public market page</text>
 <text x="628.44" y="173" fill="#8b949e" font-size="12">cozy.markets, meso.watch, ...</text>

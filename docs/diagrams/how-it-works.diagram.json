@@ -42,7 +42,7 @@
           "role": "component",
           "row": 1,
           "lines": [
-            "127.0.0.1:8770 only"
+            "localhost only"
           ]
         }
       ]

@@ -57,11 +57,13 @@ Screenshots use public pages; personal data is covered; dark theme.
 | Layer | How |
 | --- | --- |
 | **Extension** | Manifest V3, content script per site plus one service worker; Shadow DOM panel; no libraries |
-| **Back end** | Posts to the MSClassic hub on port 8770 through an allow-listed relay |
+| **Back end** | Posts to the local MSClassic hub through an allow-listed relay |
 | **Data** | Declared fields are sent (meowdb item cards and the ClassicRank page go as HTML, parsed by the hub, not stored). Market data is always read again |
 | **Speed** | Reads the page's own JSON where possible; static data already held is skipped; several requests in flight under a per-site gap and count per window, timed in the worker so hidden tabs do not slow them |
 | **Safety** | `storage`, `alarms` and `declarativeNetRequestWithHostAccess` permissions and the listed hosts only; per-site limits (meowdb history: 280 a day, then it stops until the next UTC day), `Retry-After` respected, a block stops; cookie popups are refused, never accepted; device token on hub calls |
 | **Quality** | File and load-order checks run with every release |
+
+The extension reaches the hub only on its default port (`shared/apps.json`); for another port, edit the entries in `manifest.json`.
 
 ### Coding notes
 

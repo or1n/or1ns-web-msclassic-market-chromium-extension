@@ -3,8 +3,8 @@
 //     the build changes and the extension reloads itself (Chrome does not do this for unpacked extensions).
 //  2. Keeps the build number in storage, so a reload is only triggered by a real change.
 importScripts("pacer.js", "gate.js", "outbox.js");
-// the hub's address lives in one place: manifest.json host_permissions (the MSClassic suite, port 8770)
-const HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/[^/]+:8770\/\*$/.test(h)).slice(0, -2);
+// the hub's address lives in one place: manifest.json host_permissions (the MSClassic suite). Another port means editing manifest.json: it is never widened to every port
+const HUB = chrome.runtime.getManifest().host_permissions.find((h) => /^http:\/\/127\.0\.0\.1:\d+\/\*$/.test(h)).slice(0, -2);
 // Every site this worker reads (meowdb's CDN, skill icons) goes at the speed the extension learned for that site (hub /api/pace),
 // one request at a time per site, like the pages' own requests; each answer is reported so the pace keeps learning.
 // ---- this device's write token: every write the worker sends to the hub carries it (X-Hub-Token). The hub issues it once per browser start to this
@@ -137,7 +137,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (!(fromSelf(sender) && msg && msg.type === "msc-close-tab" && sender.tab && sender.tab.id != null)) return;
   // Close the job tab only when the page that asked is still open in ANOTHER tab (focus that one); otherwise this tab
   // was the asking page itself (it navigated here), so take it back to that page instead of closing it.
-  const id = sender.tab.id, back = /^http:\/\/(127\.0\.0\.1|localhost):8770\//.test(msg.back || "") ? msg.back : "";   // only ever back to the hub's own pages
+  const id = sender.tab.id, back = [HUB, HUB.replace("127.0.0.1", "localhost")].some((o) => String(msg.back || "").startsWith(o + "/")) ? msg.back : "";   // only ever back to the hub's own pages
   (async () => {
     const base = back.split("#")[0];
     const all = base ? await chrome.tabs.query({}) : [];
