@@ -6,7 +6,7 @@
 
 [What it does](#what-it-does) · [Features](#features) · [How it is built](#how-it-is-built) · [Run](#run) · [Security](#security) · [Credits](#credits-and-licence)
 
-<img src="docs/screenshots/01-panel.png" width="158" alt="MSClassic Market Export">
+<img src="docs/screenshots/01-panel.png" width="213" alt="MSClassic Market Export">
 
 ## What it does
 
@@ -33,23 +33,22 @@ Screenshots use public pages; personal data is covered; dark theme.
 
 <table>
 <tr>
-<td valign="top"><b>Quick scan</b><br><br><img src="docs/screenshots/03-quick-scan.png" width="158" alt="Quick scan"></td>
-<td valign="top"><b>Lists</b><br><br><img src="docs/screenshots/04-lists.png" width="161" alt="Lists"></td>
-<td valign="top"><b>Hunt</b><br><br><img src="docs/screenshots/05-hunt.png" width="161" alt="Hunt"></td>
+<td valign="top"><b>Quick scan</b><br><br><img src="docs/screenshots/03-quick-scan.png" width="213" alt="Quick scan"></td>
+<td valign="top"><b>Lists</b><br><br><img src="docs/screenshots/04-lists.png" width="213" alt="Lists"></td>
+<td valign="top"><b>Hunt</b><br><br><img src="docs/screenshots/05-hunt.png" width="213" alt="Hunt"></td>
 </tr>
 </table>
 
 <table>
 <tr>
-<td valign="top"><b>Dock: progress, results and log</b><br><br><img src="docs/screenshots/02-console.png" width="162" alt="Dock: progress, results and log"></td>
-<td valign="top"><b>Dock: progress, results and log</b><br><br><img src="docs/screenshots/06-dock.png" width="162" alt="Dock: progress, results and log"></td>
-<td valign="top"><b>UI scale</b><br><br><img src="docs/screenshots/07-scale-100.png" width="282" alt="UI scale"></td>
+<td valign="top"><b>Dock: progress, results and log</b><br><br><img src="docs/screenshots/02-console.png" width="204" alt="Dock: progress, results and log"></td>
+<td valign="top"><b>Panel at 100 percent</b><br><br><img src="docs/screenshots/07-scale-100.png" width="236" alt="Panel at 100 percent"></td>
 </tr>
 </table>
 
-**UI scale**
+**Panel at 150 percent**
 
-<img src="docs/screenshots/08-scale-150.png" width="356" alt="UI scale">
+<img src="docs/screenshots/08-scale-150.png" width="354" alt="Panel at 150 percent">
 
 ## How it is built
 
