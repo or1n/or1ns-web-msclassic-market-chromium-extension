@@ -3,7 +3,7 @@
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9aa7b4"/></marker></defs>
 <rect width="866" height="384" rx="14" fill="#0d1117"/>
 <text x="30" y="36" fill="#f0f6fc" font-size="19" font-weight="700">Chrome extension: how it works</text>
-<text x="30" y="58" fill="#8b949e" font-size="13">Manifest V3, storage and alarms only</text>
+<text x="30" y="58" fill="#8b949e" font-size="13">Manifest V3: storage, alarms, header rules</text>
 <path d="M276 158L328 158" fill="none" stroke="#9aa7b4" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M507 158L616.4 158" fill="none" stroke="#8b949e" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="8 5" stroke-linecap="round" marker-end="url(#a)"/>
 <path d="M725.9 188L725.9 226" fill="none" stroke="#9aa7b4" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>

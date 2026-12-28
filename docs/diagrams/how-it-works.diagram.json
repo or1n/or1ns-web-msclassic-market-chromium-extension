@@ -1,6 +1,6 @@
 {
   "title": "Chrome extension: how it works",
-  "subtitle": "Manifest V3, storage and alarms only",
+  "subtitle": "Manifest V3: storage, alarms, header rules",
   "alt": "Chrome extension: how it works",
   "columns": [
     {

@@ -6,7 +6,7 @@
 
 [What it does](#what-it-does) · [Features](#features) · [How it is built](#how-it-is-built) · [Run](#run) · [Security](#security) · [Credits](#credits-and-licence)
 
-<img src="docs/screenshots/01-panel.png" width="320" alt="MSClassic Market Export">
+<img src="docs/screenshots/01-panel.png" width="158" alt="MSClassic Market Export">
 
 ## What it does
 
@@ -29,39 +29,27 @@ Screenshots use public pages; personal data is covered; dark theme.
 | **UI scale** | One slider from 50 to 300 percent that applies to every surface. |
 | **Icons and updates** | The toolbar button fetches missing item icons; the extension reloads when its files change. |
 
-<details>
-<summary><b>Feature screenshots (7)</b></summary>
-<br>
+### Feature screenshots
 
-**Quick scan**
+<table>
+<tr>
+<td valign="top"><b>Quick scan</b><br><br><img src="docs/screenshots/03-quick-scan.png" width="158" alt="Quick scan"></td>
+<td valign="top"><b>Lists</b><br><br><img src="docs/screenshots/04-lists.png" width="161" alt="Lists"></td>
+<td valign="top"><b>Hunt</b><br><br><img src="docs/screenshots/05-hunt.png" width="161" alt="Hunt"></td>
+</tr>
+</table>
 
-<img src="docs/screenshots/03-quick-scan.png" width="320" alt="Quick scan">
-
-**Lists**
-
-<img src="docs/screenshots/04-lists.png" width="286" alt="Lists">
-
-**Hunt**
-
-<img src="docs/screenshots/05-hunt.png" width="286" alt="Hunt">
-
-**Dock: progress, results and log**
-
-<img src="docs/screenshots/02-console.png" width="320" alt="Dock: progress, results and log">
-
-**Dock: progress, results and log**
-
-<img src="docs/screenshots/06-dock.png" width="432" alt="Dock: progress, results and log">
+<table>
+<tr>
+<td valign="top"><b>Dock: progress, results and log</b><br><br><img src="docs/screenshots/02-console.png" width="162" alt="Dock: progress, results and log"></td>
+<td valign="top"><b>Dock: progress, results and log</b><br><br><img src="docs/screenshots/06-dock.png" width="162" alt="Dock: progress, results and log"></td>
+<td valign="top"><b>UI scale</b><br><br><img src="docs/screenshots/07-scale-100.png" width="282" alt="UI scale"></td>
+</tr>
+</table>
 
 **UI scale**
 
-<img src="docs/screenshots/07-scale-100.png" width="320" alt="UI scale">
-
-**UI scale**
-
-<img src="docs/screenshots/08-scale-150.png" width="320" alt="UI scale">
-
-</details>
+<img src="docs/screenshots/08-scale-150.png" width="356" alt="UI scale">
 
 ## How it is built
 
@@ -76,9 +64,7 @@ Screenshots use public pages; personal data is covered; dark theme.
 | **Safety** | `storage`, `alarms` and `declarativeNetRequestWithHostAccess` permissions and the listed hosts only; per-site limits (meowdb history: 280 a day, then it stops until the next UTC day), `Retry-After` respected, a block stops; cookie popups are refused, never accepted; device token on hub calls |
 | **Quality** | File and load-order checks run with every release |
 
-<details>
-<summary><b>Coding notes</b></summary>
-<br>
+### Coding notes
 
 - **Platform**: Manifest V3, plain JavaScript content scripts and one service worker (`background.js`). No build step, no libraries.
 - **Per-site panels**: `core.js` holds `SITE_LAYOUT`, so each site shows only its own panel and readers.
@@ -88,8 +74,6 @@ Screenshots use public pages; personal data is covered; dark theme.
 - **Job tabs only**: pictures, fonts and video of the permitted hosts are not loaded in a tab that runs a job; normal browsing is untouched.
 - **Security**: permissions `storage`, `alarms` and `declarativeNetRequestWithHostAccess` plus the listed hosts only; hub calls carry a device token and pass a fixed route list; no page is stored.
 - **Tests**: file and load-order checks run from the hub via `node scripts/check.mjs`.
-
-</details>
 
 ## Run
 
